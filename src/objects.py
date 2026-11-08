@@ -1205,3 +1205,93 @@ class CandidatePlan:
         self._return_min = return_min
         self._reserve_min = reserve_min
         return
+
+
+class Site:
+    """
+    A site is a custom location. It is a Shapely point that represents a specific coordinate
+    location set by the user. Enables custom grid-center, launch, and landing points.
+    """
+    
+    def __init__(
+        self,
+        name: str,
+        latitude,
+        longitude,
+        elevation_m,
+        label=None
+    ):
+        self._name = name
+        self._latitude = latitude
+        self._longitude = longitude
+        self._elevation_m = elevation_m
+        self._label = label
+    
+    @property
+    def name(self):
+        return self._name
+    
+    @property
+    def latitude(self):
+        return self._latitude
+    
+    @property
+    def longitude(self):
+        return self._longitude
+    
+    @property
+    def elevation_m(self):
+        return self._elevation_m
+    
+    @property
+    def label(self):
+        return self._label
+    
+    @property
+    def point(self):
+        return Point(self._longitude, self._latitude)
+    
+
+RULES = frozenset({"invalid_input", "battery", "geometry", "legality"})
+
+    
+class Reason:
+    """
+    A reason object is the way the flight engine tells the user or an agent why a flight plan
+    is rejected. The user gets told which rule the plan didn't meet, and a small section explaining why.
+    """
+    
+    def __init__(
+        self,
+        rule,
+        message,
+        detail,
+        setting=None
+    ):  
+        if rule in RULES:
+            self._rule = rule
+        else:
+            raise ValueError("Invalid broken rule.")
+        
+        self._setting = setting
+        self._message = message
+        self._detail = detail
+      
+    @property
+    def rule(self):
+        return self._rule
+    
+    @property
+    def setting(self):
+        return self._setting
+    
+    @property
+    def message(self):
+        return self._message
+    
+    @property
+    def detail(self):
+        return self._detail
+    
+
+class PlanRefused:
