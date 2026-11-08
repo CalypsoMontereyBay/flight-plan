@@ -3,9 +3,12 @@ Tier 0 -- geometric and scoring primitives.
 
 The basic mathematical functions the whole Calypso Flight Engine is built on: geodesy,
 swath/footprint/parallax geometry, line offsets, angular distance and the glint score.
+Since F-1, also the contract every F-1 package builds against: the Site each place
+resolves to, and the Reason and PlanRefused a refusal is made of.
 If these fail, the entire system should be stopped -- the -x gate halts the run here.
 """
 
+import copy
 import math
 
 import pytest
@@ -13,6 +16,7 @@ from shapely.geometry import Point
 
 import constants as CONST
 import geo as G
+import objects as OBJ
 import planner as P
 
 
@@ -193,3 +197,114 @@ def test_score_glint():
     assert P._score_glint(heading2, sun_az1) == pytest.approx(0)
     assert P._score_glint(heading3, sun_az1) == pytest.approx(45)
     assert P._score_glint(heading4, sun_az1) == pytest.approx(90)
+
+
+"""
+F-1's CONTRACT (WP-0, 11/08/2026): Site, Reason and PlanRefused.
+"""
+
+
+def test_site_getters():
+
+    site = OBJ.Site("terrace_point", 36.94840, -122.06538, 16, label="Terrace Point")
+
+    assert site.name == "terrace_point"
+    assert site.latitude == 36.94840
+    assert site.longitude == -122.06538
+    assert site.elevation_m == 16
+    assert site.label == "Terrace Point"
+
+    # A Shapely point in lon/lat order, as Waypoint's is, so geo takes either.
+    assert (site.point.x, site.point.y) == (site.longitude, site.latitude)
+
+    # A label is optional; a "lat,lon,elevation_m" place has none.
+    assert OBJ.Site("m1", 36.750, -122.020, 0).label is None
+
+
+def test_site_refuses_impossible_coordinates():
+
+    # Latitude and longitude swapped, the likeliest slip when typing a place.
+    with pytest.raises(ValueError):
+        OBJ.Site("swapped", -122.06538, 36.94840, 16)
+
+    with pytest.raises(ValueError):
+        OBJ.Site("past_the_antimeridian", 36.9, 181, 0)
+
+    # NaN fails every comparison, so a range check written the wrong way round lets it in.
+    with pytest.raises(ValueError):
+        OBJ.Site("not_a_number", math.nan, -122.0, 0)
+
+    # The edges are real places.
+    OBJ.Site("north_pole", 90, 180, 0)
+    OBJ.Site("south_pole", -90, -180, 2835)
+
+
+def test_reason_refuses_an_unknown_rule():
+
+    # The four rules are the vocabulary --json hands an agent, so they are written out
+    # here, never read back from objects.
+    rules = {"invalid_input", "battery", "geometry", "legality"}
+    assert OBJ.PLAN_REFUSAL_RULES == rules
+
+    for rule in rules:
+        assert OBJ.Reason(rule, "A one-sentence message.").rule == rule
+
+    # Wind never refuses a plan (constraint 4), and nothing else may either.
+    with pytest.raises(ValueError):
+        OBJ.Reason("weather", "The wind is above the aircraft's rating.")
+
+
+def test_reason_getters():
+
+    # Most refusals name a setting and carry no machine detail.
+    reason = OBJ.Reason("invalid_input", "time must be HH:MM.", setting="time")
+    assert reason.message == "time must be HH:MM."
+    assert reason.setting == "time"
+    assert reason.detail is None
+
+    # A planning refusal may name no setting; F-4 puts the closest grid in the detail.
+    closest = {"line_length_m": 4200, "grid_width_m": 2500}
+    reason = OBJ.Reason("battery", "The grid does not fit the battery.", detail=closest)
+    assert reason.setting is None
+    assert reason.detail == closest
+
+
+def test_plan_refused_keeps_every_reason_in_order():
+
+    date = OBJ.Reason("invalid_input", "date must be YYYY-MM-DD.", setting="date")
+    time = OBJ.Reason("invalid_input", "time must be HH:MM.", setting="time")
+    aircraft = OBJ.Reason("invalid_input", "aircraft is required.", setting="aircraft")
+
+    with pytest.raises(OBJ.PlanRefused) as refused:
+        raise OBJ.PlanRefused(date, time, aircraft)
+
+    assert refused.value.reasons == (date, time, aircraft)
+
+    # Its message joins theirs, in the same order.
+    text = str(refused.value)
+    assert text.index(date.message) < text.index(time.message) < text.index(aircraft.message)
+
+    # One reason is the planning case.
+    assert OBJ.PlanRefused(time).reasons == (time,)
+
+    # Not a ValueError, so no "except ValueError" in the engine can swallow a refusal.
+    assert not isinstance(refused.value, ValueError)
+
+    # Its args are its reasons, so a copy is rebuilt with all of them.
+    assert copy.copy(refused.value).reasons == (date, time, aircraft)
+
+
+def test_plan_refused_needs_at_least_one_reason():
+
+    with pytest.raises(ValueError):
+        OBJ.PlanRefused()
+
+    reason = OBJ.Reason("geometry", "The pad is inside the climb orbit.")
+
+    # A list passed without the star is one argument, and it isn't a Reason.
+    with pytest.raises(TypeError):
+        OBJ.PlanRefused([reason])
+
+    # Nor is a bare message: every refusal names its rule.
+    with pytest.raises(TypeError):
+        OBJ.PlanRefused("The plan is refused.")

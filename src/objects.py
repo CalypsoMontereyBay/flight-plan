@@ -1302,5 +1302,28 @@ class Reason:
         return self._detail
     
 
-class PlanRefused:
-    pass
+class PlanRefused(Exception):
+    """
+    Raised when the engine refuses to write a plan. It carries every Reason, in the order
+    found: the settings checks collect all the bad values before refusing, and planning
+    stops at its first refusal, so a refusal holds one Reason or several.
+    raise PlanRefused(reason) for one, raise PlanRefused(*reasons) for several.
+    """
+
+    def __init__(self, *reasons):
+        if not reasons:
+            raise ValueError("A refusal needs at least one Reason.")
+        for reason in reasons:
+            # Also catches PlanRefused(reasons) written without the star.
+            if not isinstance(reason, Reason):
+                raise TypeError(f"Expected a Reason, got {type(reason).__name__}.")
+        # The reasons are the exception's args, so copying or pickling it rebuilds it.
+        super().__init__(*reasons)
+        self._reasons = reasons
+
+    def __str__(self):
+        return " ".join(reason.message for reason in self._reasons)
+
+    @property
+    def reasons(self):
+        return self._reasons

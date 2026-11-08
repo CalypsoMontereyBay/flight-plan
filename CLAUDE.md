@@ -32,9 +32,9 @@ route as `.kml` and `.png`. See [`README.md`](README.md) for the full descriptio
 (live NWS weather) and C-1 (along-track payload mount) are complete and tested. C-2 is
 HALF BUILT and has been RE-SCOPED — it is no longer a gate. Step J (JSON output) is
 COMPLETE as of 2026-09-30, Step K (S3 adoption) CLOSED on 2026-11-03, and Step F (mission
-and aircraft configurability) is next. Its design was settled with the user on 2026-11-06.
-None of it is built. F-1's functions were agreed with the user on 2026-11-06, and F-1 is
-next to build.** See
+and aircraft configurability) is next. Its design was settled with the user on 2026-11-06,
+and F-1's functions were agreed the same day. F-1's build began on 2026-11-08: WP-0, the
+shared contract, is in, and WP-1 is next.** See
 [Operating constraints](#operating-constraints--2026-09-08-supersedes-earlier-scoping) and
 the [V2 roadmap](#v2-roadmap--what-comes-next).
 
@@ -314,7 +314,8 @@ launch, landing and climb points are chosen for legality and operational feasibi
 - `src/` — engine modules:
   - `constants.py` — engine constants (aircraft, M1, sensor, date/time defaults + timezone, weather, actions).
   - `objects.py` — core classes (Aircraft, **Vehicle**, Sensor, Weather, CurrentSunState,
-    Waypoint, MissionRequest, CandidatePlan). `Vehicle(Aircraft)` adds the MAVLink protocol
+    Waypoint, MissionRequest, CandidatePlan, and since F-1's WP-0 Site, Reason and
+    PlanRefused; see [F-1, agreed](#f-1-agreed-2026-11-06)). `Vehicle(Aircraft)` adds the MAVLink protocol
     identity Step J needs — `vehicle_type`, `firmware_type`, `is_VTOL`, `hover_speed_ms` —
     and, since K-2, the optional `transition_height_agl_m` and `waypoint_lookahead_s`.
     `MissionRequest` carries an optional `climb_waypoint` (K-2).
@@ -336,7 +337,7 @@ launch, landing and climb points are chosen for legality and operational feasibi
   - `validator.py` — **docstring only, no code.** Its docstring still describes the
     **cancelled** C-2 RTH/crosswind gate; read it as history, not as a spec. What
     validation survives is narrowed and sidelined — see Step E.
-- `tests/` — tiered pytest harness (`test_0_*` … `test_6_*`, **seven** files, 120 tests); see [Setup & run](#setup--run).
+- `tests/` — tiered pytest harness (`test_0_*` … `test_6_*`, **seven** files, 126 tests); see [Setup & run](#setup--run).
 - `exp2.plan`, `exp..plan` — **real QGroundControl exports for this site**, and until
   2026-09-30 the only ground truth the repo had for the `.plan` format. Several format
   questions that docs left ambiguous are settled by reading them, and the J-7 tests read
@@ -738,6 +739,8 @@ Read this before touching the grid, classification, or output code.
   115 tests passing under `-W error` and pyright at 0 errors. Re-run on 2026-11-03 after K-6
   added the phase, climb-orbit and pilot-note lines. It held on all three dates, with 119
   tests passing under `-W error` and pyright at 0 errors, and again after K-7 with 120.
+  Re-run on 2026-11-08 after F-1's WP-0: it held on all three dates, with 126 tests under
+  `-W error` and pyright at 0 errors.
   - `simplekml`'s `codecs.open()` DeprecationWarning is **fixed at source**. `write_kml`
     writes `kml.kml()` itself with `open(..., encoding="utf-8", newline="")` instead of
     calling `kml.save()`. Verified byte-identical to `save()`.
@@ -789,7 +792,8 @@ Read this before touching the grid, classification, or output code.
   extended three: `test_altitudes_by_class` now also checks a fixed wing, against
   `roundtrip_qgc.plan`'s 50 m climb-out (unpinned since K-3 made the default a VTOL); the
   VTOL takeoff test checks a vehicle's own transition height; and the summary test checks
-  "from the pad". 120.
+  "from the pad". 120. F-1's WP-0 (2026-11-08) added six Tier 0 tests for the refusal
+  contract (`Site`, `Reason`, `PlanRefused`): 126.
 - **Known defects and deferred items:**
   - ✅ ~~The budget and the reported duration exclude the transit legs.~~ **Fixed in J-4.**
   - ✅ ~~Launch/land constants are stale.~~ **Fixed in J-1**, and the waypoint names followed
@@ -1315,18 +1319,20 @@ Per constraints 2 and 3 as amended on 2026-11-06. Step F's goal is **plans ready
 real-world test on a PX4 VTOL and a hexacopter, both flown through QGC.** It takes in most
 of Step G (aircraft profiles, the multirotor branch, per-vehicle phases) and Step E's
 legality checks. The design was settled with the user in a 33-question session on
-2026-11-06. **Nothing is built.** The user wants to be closely involved in this phase, and
-agreed F-1's functions item by item on 2026-11-06, before any code.
+2026-11-06. **F-1's build began on 2026-11-08, and WP-0 is in.** The user wants to be
+closely involved in this phase, and agreed F-1's functions item by item on 2026-11-06,
+before any code.
 
-**▶ START HERE (2026-11-06): build F-1.**
-- **Git.** The branch is `custom-missions`, off `main` at `f2dab26` (PR #3's merge). Git is
-  the user's.
-- F-1's functions, rules and work packages are in [F-1, agreed](#f-1-agreed-2026-11-06). The
-  planning artifact's F-1 card holds the same packages in detail. The user directs who builds
-  which, and some run in parallel. WP-0, the shared contract, lands first.
-- **Next session (the user, 2026-11-06): WP-0 and WP-1 first**, then onward from there. Ask
-  who builds which before starting; the usual rhythm is that the user implements and Claude
-  audits, unless they say otherwise.
+**▶ START HERE (2026-11-08): F-1 is being built. WP-0 is in; WP-1 is next.**
+- **Git.** The branch is `custom-missions`, off `main` at `f2dab26` (PR #3's merge). The user
+  committed `Site`, `Reason` and the constants (`61fb17e`, `aa1f4be`). `PlanRefused`, the two
+  note templates and the Tier 0 tests were uncommitted on 2026-11-08. Git is the user's.
+- F-1's functions, rules and work packages are in [F-1, agreed](#f-1-agreed-2026-11-06), and
+  WP-0 as built is under the package table there. The planning artifact's F-1 card holds the
+  same packages in detail. The user directs who builds which, and some run in parallel.
+- **Next: WP-1 (`settings.py`)**, then onward. Ask who builds which before starting. On WP-0
+  the user built `Site`, `Reason` and the constants; Claude built `PlanRefused`, the note
+  templates and the Tier 0 tests, then audited.
 
 #### Decided 2026-11-06
 - **Refusals.** No unflyable plan is ever written: the user is told why, and no files are
@@ -1483,8 +1489,9 @@ but a rule changes only with the user.
    private profile's numbers never leave the user's machine. On a re-run, a changed hash
    refuses and a different engine version adds a pilot note. All of a run's files share
    one timestamp; today `outputs._output_path` takes a fresh one per file.
-7. **Engine version:** `ENGINE_VERSION` in `constants.py`, bumped by whoever lands a step
-   that changes plan output.
+7. **Engine version:** `ENGINE_VERSION` in `constants.py`, `"2.F-1"` for F-1. The user's
+   rule (2026-11-08): bump it with every push that ends one step and starts the next.
+   Version 3 begins after Step F.
 8. **Users' files: a name or a path.** `aircraft` (and `authorization`, from F-6) takes a
    built-in name or a path to a JSON file. `sites` takes paths to site-library files, and
    `launch`, `land` and `centre` can then use the names in them. Nothing is searched and no
@@ -1539,7 +1546,7 @@ but a rule changes only with the user.
     - The plan records `fit_passes`, and the re-seed test asserts that a launch at M1 takes
       2 or more.
     - A `windGust` in an unknown unit joins `stale_fields`.
-    - The stray `test` line in `constants.py` goes.
+    - ✅ The stray `test` line in `constants.py` is gone (WP-0, 2026-11-08).
     - `MissionRequest.grid_orientation_deg` goes. `require_m1_overflight` waits for F-4's
       `overfly_centre`.
 
@@ -1549,19 +1556,41 @@ but a rule changes only with the user.
 **Work packages.** The planning artifact's F-1 card holds them in detail, and the user
 directs who builds which. WP-0 lands first, because the others build against it.
 
-| WP | Builds | Files | Needs |
-|---|---|---|---|
-| 0 | The contract: `Site`, `Reason`, `PlanRefused`; `ENGINE_VERSION`, `STRAT1_MAX_ARRIVAL_deg` and the new note templates; the stray `test` line | `objects.py`, `constants.py` | — |
-| 1 | `settings.py` and its tests | `settings.py`, a new test file | 0 |
-| 2 | `profiles.py`, `profiles/sites.json` and their tests | `profiles.py`, `profiles/`, a new test file | 0 |
-| 3 | The strict `resolve_mission_datetime` | `sun.py`, `test_1` | 0 |
-| 4 | The item 11 fixes and `fit_passes`, inside `build_candidate_plan` | `planner.py`, `test_4` | 0 |
-| 5 | The gust leftover | `weather.py`, `test_3` | — |
-| 6 | `plan_mission`, `MissionRequest`'s sites, the wrapper | `planner.py`, `objects.py`, tests | 1–4 |
-| 7 | `_qgc_home` from the launch site, `write_resolved_settings`, one stamp per run | `outputs.py` | 1, 6 |
-| 8 | `main(argv) -> int`, `--json`, `--list-settings`, exit codes, the Settings block | `flight_plan_maker.py` | 6, 7 |
-| 9 | The Tier 5 entry-point tests | a new test file | written after 0; green after 8 |
-| 10 | The audit and the docs | — | all |
+| WP | Builds | Files | Needs | State |
+|---|---|---|---|---|
+| 0 | The contract: `Site`, `Reason`, `PlanRefused`; `ENGINE_VERSION`, `STRAT1_MAX_ARRIVAL_deg` and the new note templates; the stray `test` line | `objects.py`, `constants.py` | — | ✅ 2026-11-08 |
+| 1 | `settings.py` and its tests | `settings.py`, a new test file | 0 | next |
+| 2 | `profiles.py`, `profiles/sites.json` and their tests | `profiles.py`, `profiles/`, a new test file | 0 | |
+| 3 | The strict `resolve_mission_datetime` | `sun.py`, `test_1` | 0 | |
+| 4 | The item 11 fixes and `fit_passes`, inside `build_candidate_plan` | `planner.py`, `test_4` | 0 | |
+| 5 | The gust leftover | `weather.py`, `test_3` | — | |
+| 6 | `plan_mission`, `MissionRequest`'s sites, the wrapper | `planner.py`, `objects.py`, tests | 1–4 | |
+| 7 | `_qgc_home` from the launch site, `write_resolved_settings`, one stamp per run | `outputs.py` | 1, 6 | |
+| 8 | `main(argv) -> int`, `--json`, `--list-settings`, exit codes, the Settings block | `flight_plan_maker.py` | 6, 7 | |
+| 9 | The Tier 5 entry-point tests | a new test file | written after 0; green after 8 | |
+| 10 | The audit and the docs | — | all | |
+
+**WP-0, as built (2026-11-08).** The user built `Site`, `Reason`, `ENGINE_VERSION` and
+`STRAT1_MAX_ARRIVAL_deg`, which sits in the rollout block beside the other Strat 1
+constants. Claude built `PlanRefused`, the two note templates and the Tier 0 tests, then
+audited.
+- `Site(name, latitude, longitude, elevation_m, label=None)` is read-only, with `.point` in
+  lon/lat order like `Waypoint`'s. It raises on a latitude outside ±90 or a longitude
+  outside ±180, NaN included. It doesn't check elevation, so WP-1's place parser must refuse
+  a non-finite one.
+- `Reason(rule, message, setting=None, detail=None)` raises `ValueError` on a rule outside
+  `objects.PLAN_REFUSAL_RULES`.
+- `PlanRefused(*reasons)` subclasses `Exception`, deliberately not `ValueError`, so no
+  `except ValueError` in the engine can swallow a refusal. It needs one or more `Reason`s,
+  keeps them in order on `.reasons`, and its message joins theirs. Raise it as
+  `PlanRefused(reason)` or `PlanRefused(*reasons)`; a list without the star is a `TypeError`.
+- `PILOT_NOTE_STRAT1_CAPPED` (fields `arrival_deg`, `cap_deg`) and
+  `PILOT_NOTE_ENGINE_VERSION_CHANGED` (`settings_version`, `engine_version`) follow
+  `PILOT_NOTE_HANDOFF`. Nothing reads them or the cap until WP-4 and WP-6.
+- Six Tier 0 tests, 126 in all. The four rule names are written out in the test, never read
+  back from `objects`, because `--json` hands them to agents. All 18 breaks of the new
+  classes, made in a scratch copy, were each caught by their own test. Pyright 0, the warning
+  gate held on three dates, and the default `.plan` and KML are byte-identical to `3c0746f`.
 
 **Code touchpoints (checked 2026-11-06):**
 - `flight_plan_maker.py`: `_parse_args` holds five flags; `_design_wind_ms` accepts `nan`
@@ -1599,7 +1628,8 @@ directs who builds which. WP-0 lands first, because the others build against it.
   can straddle a second.
 - `objects.MissionRequest` stores `require_m1_overflight` and `grid_orientation_deg`, and
   nothing reads either. `Waypoint` has no elevation.
-- **PR #3 small items:** the stray `test` line in `constants.py`'s docstring (line 19); the
+- **PR #3 small items:** the stray `test` line in `constants.py`'s docstring (removed in
+  WP-0); the
   re-seed test that proves nothing since K-4 (`tests/test_4_grid_assembly.py:174`); a
   `windGust` in an unknown unit isn't marked stale (`weather.py:268`).
 - `geo` keeps its signature through F-1: it already takes the centre as a parameter and

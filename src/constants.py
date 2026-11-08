@@ -442,6 +442,22 @@ PILOT_NOTE_HANDOFF = (
     "waypoint, until you move it on. The plan budgets {reserve_min:g} min for each hand-off."
 )
 
+# Step F-1 (11/08/2026). When line 1's arrival angle is above STRAT1_MAX_ARRIVAL_deg, the
+# lead-in is sized at the cap and the plan keeps the true angle, so the turn may not have
+# finished when the camera starts.
+PILOT_NOTE_STRAT1_CAPPED = (
+    "The turn onto line 1 is {arrival_deg:.1f} deg, wider than the {cap_deg:g} deg its "
+    "lead-in is sized for, so the aircraft may still be banked when it takes line 1's first "
+    "images."
+)
+
+# Step F-1 (11/08/2026). A re-run of a resolved-settings file written by a different
+# ENGINE_VERSION. The plan is still made; this says it may not match the original.
+PILOT_NOTE_ENGINE_VERSION_CHANGED = (
+    "These settings were written by engine version {settings_version}, and this plan was "
+    "made by version {engine_version}, so it may differ from the plan they first made."
+)
+
 '''
 ========================================================================================
 '''
