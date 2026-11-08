@@ -17,7 +17,9 @@ For the second build of the engine, this file will hold all of the constants use
     7. Wind is now a feature being accounted for in our dynamic weather, any related constants will be put here.
 """
 
-CFE_VERSION = "2.F-1"
+# Be sure to iterate with every push that results in the end of one step and the beginning of a new one.
+# Version 3 will begin after Step F
+ENGINE_VERSION = "2.F-1"
 
 # M1 Mooring station coordinates are defined below:
 
@@ -187,6 +189,12 @@ ROLLOUT_SETTLE_ALLOWANCE_m = 80  # Units = m. With the factor, clears every flig
 # Kept apart from the settle allowance on purpose: this one is how early PX4 switches
 # waypoints, and BlackSwift's own autopilot may differ.
 PX4_CAMERA_EARLY_START_m = 70  # Units = m. PX4 turned the camera on up to 71 m early.
+
+# Strat 1's cap (F-1.5, option B, decided 11/06/2026). The pushback grows with tan(theta/2),
+# which runs to infinity at a 180 deg reversal. Above this arrival angle the pushback is
+# computed at the cap, the plan keeps the true angle, and a pilot note warns that line 1's
+# first images may be banked. 120 is just past the 117.7 deg entry the sweep validated.
+STRAT1_MAX_ARRIVAL_deg = 120  # Units = degrees, the arrival angle onto line 1.
 
 # The 90th percentile of the 10:00-local wind at 609.6 m over M1, 2022-2025: Open-Meteo's
 # archived model winds, interpolated between 950 and 925 hPa, computed 10/09/2026. The mean

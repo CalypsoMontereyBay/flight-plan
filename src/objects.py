@@ -1209,8 +1209,9 @@ class CandidatePlan:
 
 class Site:
     """
-    A site is a custom location. It is a Shapely point that represents a specific coordinate
-    location set by the user. Enables custom grid-center, launch, and landing points.
+    A site is a custom location. It is a named place (longitude, latitude, elevation) that represents a specific coordinate
+    location set by the user. Enables custom grid-center, launch, and landing points. The user's site files and the engine's
+    built in sites, as well as "lat,lon,elevation_m" strings, are all represented by this class.
     """
     
     def __init__(
@@ -1222,8 +1223,15 @@ class Site:
         label=None
     ):
         self._name = name
+        
+        if not -90 <= latitude <= 90:
+            raise ValueError(f"Latitude must be between -90 and 90 degrees, got {latitude}.")
         self._latitude = latitude
+        
+        if not -180 <= longitude <= 180:
+            raise ValueError(f"Longitude must be between -180 and 180 degrees, got {longitude}.")
         self._longitude = longitude
+        
         self._elevation_m = elevation_m
         self._label = label
     
@@ -1252,7 +1260,7 @@ class Site:
         return Point(self._longitude, self._latitude)
     
 
-RULES = frozenset({"invalid_input", "battery", "geometry", "legality"})
+PLAN_REFUSAL_RULES = frozenset({"invalid_input", "battery", "geometry", "legality"})
 
     
 class Reason:
@@ -1265,13 +1273,13 @@ class Reason:
         self,
         rule,
         message,
-        detail,
-        setting=None
+        setting=None,
+        detail=None
     ):  
-        if rule in RULES:
+        if rule in PLAN_REFUSAL_RULES:
             self._rule = rule
         else:
-            raise ValueError("Invalid broken rule.")
+            raise ValueError(f"Unknown refusal rule: {rule!r}; expected one of {sorted(PLAN_REFUSAL_RULES)}.")
         
         self._setting = setting
         self._message = message
@@ -1295,3 +1303,4 @@ class Reason:
     
 
 class PlanRefused:
+    pass
