@@ -34,7 +34,7 @@ HALF BUILT and has been RE-SCOPED — it is no longer a gate. Step J (JSON outpu
 COMPLETE as of 2026-09-30, Step K (S3 adoption) CLOSED on 2026-11-03, and Step F (mission
 and aircraft configurability) is next. Its design was settled with the user on 2026-11-06,
 and F-1's functions were agreed the same day. F-1's build began on 2026-11-08: WP-0, the
-shared contract, is in, and WP-1 is next.** See
+shared contract, and WP-1, `settings.py`, are in.** See
 [Operating constraints](#operating-constraints--2026-09-08-supersedes-earlier-scoping) and
 the [V2 roadmap](#v2-roadmap--what-comes-next).
 
@@ -334,10 +334,15 @@ launch, landing and climb points are chosen for legality and operational feasibi
     `write_qgc_plan`). The pilot-notes document (constraint 4) is still to come. Files are
     named `<name>_<YYYYMMDD-HHMMSS>.<ext>`. Seconds were added on 2026-09-25, after two runs
     within one minute overwrote each other.
+  - `settings.py` — **leaf** (F-1, WP-1): every mission setting defined once (`SETTINGS`), its
+    CLI flags (`add_flags`), the mission file (`read_mission_file`), precedence and checks
+    (`resolve` → `MissionSettings`, or one `SettingsRefused`), and `describe()` for
+    `--list-settings`. Nothing imports it until WP-6 and WP-8. See
+    [F-1, agreed](#f-1-agreed-2026-11-06).
   - `validator.py` — **docstring only, no code.** Its docstring still describes the
     **cancelled** C-2 RTH/crosswind gate; read it as history, not as a spec. What
     validation survives is narrowed and sidelined — see Step E.
-- `tests/` — tiered pytest harness (`test_0_*` … `test_6_*`, **seven** files, 126 tests); see [Setup & run](#setup--run).
+- `tests/` — tiered pytest harness (`test_0_*` … `test_6_*`, **eight** files, 140 tests); see [Setup & run](#setup--run).
 - `exp2.plan`, `exp..plan` — **real QGroundControl exports for this site**, and until
   2026-09-30 the only ground truth the repo had for the `.plan` format. Several format
   questions that docs left ambiguous are settled by reading them, and the J-7 tests read
@@ -740,7 +745,8 @@ Read this before touching the grid, classification, or output code.
   added the phase, climb-orbit and pilot-note lines. It held on all three dates, with 119
   tests passing under `-W error` and pyright at 0 errors, and again after K-7 with 120.
   Re-run on 2026-11-08 after F-1's WP-0: it held on all three dates, with 126 tests under
-  `-W error` and pyright at 0 errors.
+  `-W error` and pyright at 0 errors. After WP-1 the same day: 140 tests under `-W error`
+  and pyright 0. The entry point was untouched, since nothing imports `settings.py` yet.
   - `simplekml`'s `codecs.open()` DeprecationWarning is **fixed at source**. `write_kml`
     writes `kml.kml()` itself with `open(..., encoding="utf-8", newline="")` instead of
     calling `kml.save()`. Verified byte-identical to `save()`.
@@ -793,7 +799,8 @@ Read this before touching the grid, classification, or output code.
   `roundtrip_qgc.plan`'s 50 m climb-out (unpinned since K-3 made the default a VTOL); the
   VTOL takeoff test checks a vehicle's own transition height; and the summary test checks
   "from the pad". 120. F-1's WP-0 (2026-11-08) added six Tier 0 tests for the refusal
-  contract (`Site`, `Reason`, `PlanRefused`): 126.
+  contract (`Site`, `Reason`, `PlanRefused`): 126. WP-1 added `tests/test_1_settings.py`,
+  14 Tier 1 tests of the settings: 140.
 - **Known defects and deferred items:**
   - ✅ ~~The budget and the reported duration exclude the transit legs.~~ **Fixed in J-4.**
   - ✅ ~~Launch/land constants are stale.~~ **Fixed in J-1**, and the waypoint names followed
@@ -1319,20 +1326,23 @@ Per constraints 2 and 3 as amended on 2026-11-06. Step F's goal is **plans ready
 real-world test on a PX4 VTOL and a hexacopter, both flown through QGC.** It takes in most
 of Step G (aircraft profiles, the multirotor branch, per-vehicle phases) and Step E's
 legality checks. The design was settled with the user in a 33-question session on
-2026-11-06. **F-1's build began on 2026-11-08, and WP-0 is in.** The user wants to be
-closely involved in this phase, and agreed F-1's functions item by item on 2026-11-06,
-before any code.
+2026-11-06. **F-1's build began on 2026-11-08, and WP-0 and WP-1 are in.** The user wants
+to be closely involved in this phase, and agreed F-1's functions item by item on
+2026-11-06, before any code.
 
-**▶ START HERE (2026-11-08): F-1 is being built. WP-0 is in; WP-1 is next.**
+**▶ START HERE (2026-11-08): F-1 is being built. WP-0 and WP-1 are in.**
 - **Git.** The branch is `custom-missions`, off `main` at `f2dab26` (PR #3's merge). The user
-  committed `Site`, `Reason` and the constants (`61fb17e`, `aa1f4be`). `PlanRefused`, the two
-  note templates and the Tier 0 tests were uncommitted on 2026-11-08. Git is the user's.
+  committed WP-0 (`61fb17e`, `aa1f4be`, `11a721c`). WP-1 (`src/settings.py`,
+  `tests/test_1_settings.py`) and these doc edits were uncommitted on 2026-11-08. Git is the
+  user's.
 - F-1's functions, rules and work packages are in [F-1, agreed](#f-1-agreed-2026-11-06), and
-  WP-0 as built is under the package table there. The planning artifact's F-1 card holds the
-  same packages in detail. The user directs who builds which, and some run in parallel.
-- **Next: WP-1 (`settings.py`)**, then onward. Ask who builds which before starting. On WP-0
-  the user built `Site`, `Reason` and the constants; Claude built `PlanRefused`, the note
-  templates and the Tier 0 tests, then audited.
+  WP-0 and WP-1 as built are under the package table there. The planning artifact's F-1 card
+  holds the same packages in detail. The user directs who builds which, and some run in
+  parallel.
+- **Next: the rest of the parallel wave**, WP-2 to WP-5 and WP-9, then WP-6 to WP-8 in order.
+  Ask who builds which before starting. On WP-0 the user built `Site`, `Reason` and the
+  constants, and Claude built `PlanRefused`, the note templates and the Tier 0 tests. Claude
+  built WP-1, with the user approving each diff.
 
 #### Decided 2026-11-06
 - **Refusals.** No unflyable plan is ever written: the user is told why, and no files are
@@ -1559,15 +1569,15 @@ directs who builds which. WP-0 lands first, because the others build against it.
 | WP | Builds | Files | Needs | State |
 |---|---|---|---|---|
 | 0 | The contract: `Site`, `Reason`, `PlanRefused`; `ENGINE_VERSION`, `STRAT1_MAX_ARRIVAL_deg` and the new note templates; the stray `test` line | `objects.py`, `constants.py` | — | ✅ 2026-11-08 |
-| 1 | `settings.py` and its tests | `settings.py`, a new test file | 0 | next |
-| 2 | `profiles.py`, `profiles/sites.json` and their tests | `profiles.py`, `profiles/`, a new test file | 0 | |
-| 3 | The strict `resolve_mission_datetime` | `sun.py`, `test_1` | 0 | |
-| 4 | The item 11 fixes and `fit_passes`, inside `build_candidate_plan` | `planner.py`, `test_4` | 0 | |
-| 5 | The gust leftover | `weather.py`, `test_3` | — | |
+| 1 | `settings.py` and its tests | `settings.py`, a new test file | 0 | ✅ 2026-11-08 |
+| 2 | `profiles.py`, `profiles/sites.json` and their tests | `profiles.py`, `profiles/`, a new test file | 0 | ready |
+| 3 | The strict `resolve_mission_datetime` | `sun.py`, `test_1` | 0 | ready |
+| 4 | The item 11 fixes and `fit_passes`, inside `build_candidate_plan` | `planner.py`, `test_4` | 0 | ready |
+| 5 | The gust leftover | `weather.py`, `test_3` | — | ready |
 | 6 | `plan_mission`, `MissionRequest`'s sites, the wrapper | `planner.py`, `objects.py`, tests | 1–4 | |
 | 7 | `_qgc_home` from the launch site, `write_resolved_settings`, one stamp per run | `outputs.py` | 1, 6 | |
 | 8 | `main(argv) -> int`, `--json`, `--list-settings`, exit codes, the Settings block | `flight_plan_maker.py` | 6, 7 | |
-| 9 | The Tier 5 entry-point tests | a new test file | written after 0; green after 8 | |
+| 9 | The Tier 5 entry-point tests | a new test file | written after 0; green after 8 | ready to write |
 | 10 | The audit and the docs | — | all | |
 
 **WP-0, as built (2026-11-08).** The user built `Site`, `Reason`, `ENGINE_VERSION` and
@@ -1591,6 +1601,52 @@ audited.
   back from `objects`, because `--json` hands them to agents. All 18 breaks of the new
   classes, made in a scratch copy, were each caught by their own test. Pyright 0, the warning
   gate held on three dates, and the default `.plan` and KML are byte-identical to `3c0746f`.
+
+**WP-1, as built (2026-11-08).** Claude built it, with the user approving each diff.
+`src/settings.py` is a leaf that imports only `constants` and `objects`.
+- **The schema.** `Setting` is a frozen, keyword-only dataclass (the codebase's first):
+  `key`, `kind`, `unit`, `default`, `minimum`, `maximum`, `help`, and `.flag`. `SETTINGS`
+  holds F-1's eleven in listing order. There are nine kinds: the card's eight, plus `path`
+  for `out_dir`'s single path. A `default` is a value, `REQUIRED` (aircraft), or
+  `Follows("launch")` (land).
+- **One value either way.** Values are JSON-native. A number is always a float, so a file's
+  `12` and the CLI's `"12"` both become `12.0`. `sites` is a tuple in the engine and a list in
+  JSON. Coordinates lose the spaces around their numbers. Everything else is kept as written.
+- **Flags** take text and have no argparse `type=`, so a bad value is collected with every
+  other problem rather than stopping argparse. Each defaults to `None` (not given), and
+  `cli_values(args)` picks them out of the Namespace.
+- **The file and the checks are split.** `read_mission_file` checks only the file itself:
+  readable, UTF-8, JSON, one object, and no key set twice (`json` would keep the last one
+  without a word). `resolve()` checks the unknown keys together with the values, so
+  decision 4's "collect every bad value" covers both. That moves the unknown-key check from
+  where the card put it.
+- **A refusal** is `SettingsRefused(PlanRefused)`. It lists unknown keys first, then the
+  settings in listing order, and carries `.settings`, what did resolve, for decision 5's
+  "whatever settings resolved". A reason's `detail` holds what was given, made safe for JSON:
+  NaN becomes `"nan"`.
+  - An unknown key's detail holds `key` and `suggestion`, from difflib (`design_wind` →
+    `design_wind_ms`, `center` → `centre`).
+  - A CLI-only key in a file (`mission`, `json`, `list_settings`) is refused by name.
+- **Rules added in the build:**
+  - `name` can't contain `/` or `\`. It starts every file name, and today `--name a/b`
+    crashes the writer with a `FileNotFoundError`.
+  - `timezone` must be an exact IANA name from `zoneinfo.available_timezones()`, because
+    macOS's own lookup accepts `america/los_angeles`.
+  - A site name can't contain a comma, because a comma means coordinates. WP-2 must refuse a
+    site file's name that has one.
+  - A launch that fails its check leaves `land` unresolved, with one reason, not two.
+- **`describe()`** gives `key`, `flag`, `kind`, `unit`, `required`, `default`, `follows`,
+  `minimum`, `maximum` and `help`, all JSON-ready.
+- **argparse on Python 3.14** reads `--launch -33.86,151.21,0` as a value but
+  `--design-wind-ms -inf` as a flag. The `=` form (`--launch=-33.86,151.21,0`) always works.
+- **Tests:** 14 Tier 1 tests, 140 in all, that drive a real argparse parser. All 34 breaks of
+  `settings.py`, made in a scratch copy, were each caught by a named test. Pyright 0. The
+  `maximum` check has no test, because no F-1 setting has a maximum; F-3's percentages bring
+  the first.
+- **Left for later:**
+  - The aircraft hint names `blackswift_s3` literally; WP-2 owns the built-in list.
+  - **On a re-run,** the resolved-settings file sets every key, so every setting reads
+    "given". Its `resolved.given` could restore the original marks. Decide at WP-7.
 
 **Code touchpoints (checked 2026-11-06):**
 - `flight_plan_maker.py`: `_parse_args` holds five flags; `_design_wind_ms` accepts `nan`
