@@ -1,0 +1,32 @@
+{
+    "name": "PX4 VTOL (PROVISIONAL)",
+    "provisional": true,
+    "notes": [
+        "PROVISIONAL (F-2, 2026-12-10): a stand-in for the user's test VTOL until its real numbers arrive. Replace it with your own profile file.",
+        "Performance is the retired BlackSwift S2's as PX4 SITL flew it, the airframe the camera-rollout constants were calibrated on: 90 min, 18 m/s cruise, 12 m/s stall, 15 m/s wind rating, climb 3.35 and descent 1.80 m/s, 57 m turn radius, 10 s turn penalty.",
+        "MAVLink 22 (standard VTOL) on PX4 (12). Transition 10 m above home, 300 m takeoff transition distance (QGC's default), climb orbit 80 m (PX4's NAV_LOITER_RAD default), hover 5 m/s (PX4's MPC_XY_CRUISE default). No operator hand-offs: a PX4 mission runs straight through.",
+        "Payload: the Calypso SST camera, hard-mounted with pitch compensated in the mount, 30 deg off-nadir along-track."
+    ],
+    "vehicle_type": 22,
+    "firmware_type": 12,
+    "endurance_min": 90,
+    "cruise_speed_ms": 18,
+    "wind_rating_ms": 15,
+    "climb_rate_ms": 3.35,
+    "descent_rate_ms": 1.8,
+    "turn_radius_m": 57,
+    "turn_penalty_s": 10,
+    "stall_speed_ms": 12,
+    "hover_speed_ms": 5,
+    "transition_height_agl_m": 10,
+    "takeoff_transition_distance_m": 300,
+    "climb_orbit_radius_m": 80,
+    "operator_handoffs": 0,
+    "payload": {
+        "sensor_name": "FLIR Boson -- PROVISIONAL",
+        "cross_track_fov_deg": 48,
+        "along_track_fov_deg": 36.8,
+        "mounting": "along_track",
+        "off_nadir_deg": 30
+    }
+}

@@ -15,7 +15,6 @@ from datetime import datetime, timezone
 import pytest
 
 import aircraft_math as A
-import constants as CONST
 import geo as G
 import objects as OBJ
 import planner as P
@@ -284,7 +283,9 @@ def test_entry_pushback():
 
 MAV_TYPE_FIXED_WING = 1
 MAV_TYPE_QUADROTOR = 2
+MAV_TYPE_HEXAROTOR = 13
 MAV_TYPE_VTOL_TILTROTOR = 21
+MAV_TYPE_VTOL_FIXEDROTOR = 22
 MAV_AUTOPILOT_GENERIC = 0
 
 
@@ -317,10 +318,12 @@ def test_vehicle_validates_its_transition_and_lookahead():
     assert plain.transition_height_agl_m is None
     assert plain.waypoint_lookahead_s is None
 
-    # Only a VTOL transitions: not a fixed wing, and not a multirotor that hovers.
-    for never_transitions in (MAV_TYPE_FIXED_WING, MAV_TYPE_QUADROTOR):
-        with pytest.raises(ValueError):
-            _test_vehicle(never_transitions, transition_height_agl_m=10)
+    # Only a VTOL transitions: not a fixed wing, and not a multirotor that hovers. The
+    # multirotor is given its acceleration, so the transition height is what it refuses.
+    with pytest.raises(ValueError, match="transition height"):
+        _test_vehicle(MAV_TYPE_FIXED_WING, transition_height_agl_m=10)
+    with pytest.raises(ValueError, match="transition height"):
+        _test_vehicle(MAV_TYPE_QUADROTOR, transition_height_agl_m=10, horizontal_acceleration_ms2=3)
 
     for bad_height_m in (0, -5):
         with pytest.raises(ValueError):
@@ -331,32 +334,129 @@ def test_vehicle_validates_its_transition_and_lookahead():
             _test_vehicle(MAV_TYPE_FIXED_WING, waypoint_lookahead_s=bad_lookahead_s)
 
 
-def test_s3_constants_build_the_s3():
-    # K-1's block as K-3 will use it. A typo in any constant below changes a literal here.
+def test_s3_numbers_build_the_s3():
+    # Since F-2 the S3's numbers live in its profile file, not in constants. Built here from
+    # the agreed record's literals, it is still a tilt-rotor VTOL on generic firmware.
     s3 = OBJ.Vehicle(
-        CONST.BLACKSWIFT_S3_ENDURANCE_min,
-        CONST.BLACKSWIFT_S3_WIND_RATING_ms,
-        CONST.BLACKSWIFT_S3_CLIMB_RATE_ms,
-        CONST.BLACKSWIFT_S3_DESCENT_RATE_ms,
-        CONST.BLACKSWIFT_S3_TURN_RADIUS_m,
-        CONST.BLACKSWIFT_S3_TURN_PENALTY_s,
-        CONST.BLACKSWIFT_S3_MIN_GROUND_SPEED_ms,
-        CONST.BLACKSWIFT_S3_CRUISE_SPEED_ms,
-        CONST.BLACKSWIFT_S3_VEHICLE_TYPE,
-        CONST.BLACKSWIFT_S3_FIRMWARE_TYPE,
-        hover_speed_ms=CONST.BLACKSWIFT_S3_MAX_HOVER_SPEED_ms,
-        transition_height_agl_m=CONST.TRANSITION_REL_m,
-        waypoint_lookahead_s=CONST.BLACKSWIFT_FMS_LOOKAHEAD_s,
+        90, 15, 3.35, 1.8, 77.6, 0, 12, 21, MAV_TYPE_VTOL_TILTROTOR, MAV_AUTOPILOT_GENERIC,
+        hover_speed_ms=1, transition_height_agl_m=10, waypoint_lookahead_s=3,
+        takeoff_transition_distance_m=300, climb_orbit_radius_m=500, operator_handoffs=2,
     )
     assert s3.vehicle_type == MAV_TYPE_VTOL_TILTROTOR
     assert s3.firmware_type == MAV_AUTOPILOT_GENERIC
-    assert s3.is_VTOL
+    assert s3.is_VTOL and not s3.is_multirotor
 
     # BlackSwift's figure for the S3: it captures waypoints 126 m early.
     assert A.waypoint_capture_distance_m(s3) == pytest.approx(126)
 
     # The S2's bank (57 m at 18 m/s) flown at 21 m/s: the radius goes with speed squared.
     assert s3.vehicle_turn_radius == pytest.approx(57 * (21 / 18) ** 2, abs=0.05)
+
+
+# ---- Step F-2: the phase facts on Vehicle --------------------------------------------
+
+
+def test_vehicle_carries_the_f2_phase_facts():
+    # Each fact reaches its own getter.
+    vtol = _test_vehicle(MAV_TYPE_VTOL_FIXEDROTOR, takeoff_transition_distance_m=300,
+                         climb_orbit_radius_m=80, operator_handoffs=2)
+    assert (vtol.takeoff_transition_distance_m, vtol.climb_orbit_radius_m, vtol.operator_handoffs) == (300, 80, 2)
+    assert vtol.horizontal_acceleration_ms2 is None
+    assert not vtol.is_multirotor
+
+    hexa = _test_vehicle(MAV_TYPE_HEXAROTOR, horizontal_acceleration_ms2=3)
+    assert hexa.horizontal_acceleration_ms2 == 3
+    assert hexa.is_multirotor and not hexa.is_VTOL
+    assert hexa.climb_orbit_radius_m is None and hexa.takeoff_transition_distance_m is None
+
+    # The defaults: no transition distance, no orbit, and no hand-offs.
+    plain = _test_vehicle(MAV_TYPE_FIXED_WING)
+    assert (plain.takeoff_transition_distance_m, plain.climb_orbit_radius_m, plain.operator_handoffs) == (None, None, 0)
+    assert not plain.is_multirotor
+
+    # A transition distance of 0 is legal: the takeoff item then sits over the pad.
+    assert _test_vehicle(MAV_TYPE_VTOL_TILTROTOR, takeoff_transition_distance_m=0).takeoff_transition_distance_m == 0
+
+
+def test_vehicle_refuses_a_phase_fact_on_the_wrong_class():
+    # Only a VTOL transitions on its way to a takeoff point, and never a negative distance.
+    for not_vtol, extra in ((MAV_TYPE_FIXED_WING, {}), (MAV_TYPE_HEXAROTOR, {"horizontal_acceleration_ms2": 3})):
+        with pytest.raises(ValueError, match="takeoff transition distance"):
+            _test_vehicle(not_vtol, takeoff_transition_distance_m=300, **extra)
+    with pytest.raises(ValueError, match="negative"):
+        _test_vehicle(MAV_TYPE_VTOL_TILTROTOR, takeoff_transition_distance_m=-1)
+
+    # A multirotor climbs vertically, so it has no orbit; an orbit's radius is positive.
+    with pytest.raises(ValueError, match="climb orbit"):
+        _test_vehicle(MAV_TYPE_HEXAROTOR, horizontal_acceleration_ms2=3, climb_orbit_radius_m=80)
+    for bad_radius_m in (0, -80):
+        with pytest.raises(ValueError, match="climb_orbit_radius_m"):
+            _test_vehicle(MAV_TYPE_VTOL_TILTROTOR, climb_orbit_radius_m=bad_radius_m)
+
+    # A multirotor needs its acceleration, and it must be positive; nothing else has one.
+    for multirotor in (MAV_TYPE_QUADROTOR, MAV_TYPE_HEXAROTOR):
+        with pytest.raises(ValueError, match="needs its horizontal acceleration"):
+            _test_vehicle(multirotor)
+        for bad_acceleration in (0, -3):
+            with pytest.raises(ValueError, match="must be positive"):
+                _test_vehicle(multirotor, horizontal_acceleration_ms2=bad_acceleration)
+    for banks in (MAV_TYPE_FIXED_WING, MAV_TYPE_VTOL_TILTROTOR):
+        with pytest.raises(ValueError, match="Only a multirotor"):
+            _test_vehicle(banks, horizontal_acceleration_ms2=3)
+
+    # The hand-offs are a whole count: not negative, not a fraction, and not a bool.
+    for bad_count in (-1, 1.5, True, "2"):
+        with pytest.raises(ValueError, match="operator_handoffs"):
+            _test_vehicle(MAV_TYPE_VTOL_TILTROTOR, operator_handoffs=bad_count)
+
+
+# ---- Step F-2: multirotor corners (a full stop, the user's Q7) -----------------------
+# Closed form on a hexacopter cruising at 10 m/s and accelerating at 3 m/s^2.
+
+
+def _test_hexa(cruise_ms=10, acceleration_ms2=3, turn_penalty_s=0):
+    return OBJ.Vehicle(30, 10, 3, 1.5, 0, turn_penalty_s, 0, cruise_ms, MAV_TYPE_HEXAROTOR, 12,
+                       hover_speed_ms=cruise_ms, horizontal_acceleration_ms2=acceleration_ms2)
+
+
+def test_multirotor_inset_is_the_distance_back_to_cruise():
+    # From a standstill at the corner to 10 m/s at 3 m/s^2: v^2 / 2a = 100 / 6.
+    assert A.multirotor_inset_m(_test_hexa()) == pytest.approx(16.6667, abs=1e-4)
+    # It goes with the square of the cruise speed and inversely with the acceleration.
+    assert A.multirotor_inset_m(_test_hexa(cruise_ms=20)) == pytest.approx(4 * 100 / 6)
+    assert A.multirotor_inset_m(_test_hexa(acceleration_ms2=6)) == pytest.approx(100 / 12)
+
+
+def test_multirotor_corner_penalty():
+    # Braking and reaccelerating take 2V/a over 2 * V^2/2a; at cruise that distance takes
+    # V/a, so the corner costs V/a = 10/3 s.
+    hexa = _test_hexa()
+    assert A.multirotor_corner_penalty_s(hexa) == pytest.approx(10 / 3)
+    brake_and_go_s = 2 * 10 / 3
+    distance_m = 2 * A.multirotor_inset_m(hexa)
+    assert A.multirotor_corner_penalty_s(hexa) == pytest.approx(brake_and_go_s - distance_m / 10)
+
+    # A change of line is two corners. Anything that banks keeps its own turn penalty,
+    # whatever its class, and a profile's turn penalty never reaches a multirotor.
+    assert A.line_change_penalty_s(hexa) == pytest.approx(20 / 3)
+    assert A.line_change_penalty_s(_test_hexa(turn_penalty_s=99)) == pytest.approx(20 / 3)
+    assert A.line_change_penalty_s(_test_aircraft()) == 10
+    assert A.line_change_penalty_s(_test_vehicle(MAV_TYPE_VTOL_TILTROTOR)) == 0
+
+    # The corner model is a multirotor's; anything else has no acceleration for it.
+    for not_multirotor in (_test_vehicle(MAV_TYPE_FIXED_WING), _test_vehicle(MAV_TYPE_VTOL_TILTROTOR)):
+        with pytest.raises(ValueError):
+            A.multirotor_inset_m(not_multirotor)
+        with pytest.raises(ValueError):
+            A.multirotor_corner_penalty_s(not_multirotor)
+
+
+def test_route_duration_charges_a_multirotor_two_corners_per_line_change():
+    # 6,000 m at 10 m/s is 10 min; 5 lines change line 4 times, each costing 20/3 s.
+    hexa = _test_hexa()
+    assert A.route_duration_min(6000, 5, hexa) == pytest.approx(10 + 4 * (20 / 3) / 60)
+    # One line changes nothing.
+    assert A.route_duration_min(6000, 1, hexa) == pytest.approx(10)
 
 
 def test_mission_request_climb_waypoint_is_optional():
@@ -394,6 +494,26 @@ def test_climb_and_descent_durations():
 
     # a minute at cruise is 60 * 18 m
     assert A.cruise_distance_m(ac, 1) == pytest.approx(1080)
+
+
+def test_descent_overrun_with_a_vertical_tail():
+    ac = _test_aircraft()
+    # The last 54 m (30 s at 1.80 m/s) are vertical over the pad and always cost their time;
+    # the approach holds only the 486 m above them (4.5 min, 4,860 m at cruise).
+    vertical_min = 54 / 1.80 / 60
+    assert A.descent_overrun_min(ac, 540, 20000, vertical_m=54) == pytest.approx(vertical_min)
+    assert A.descent_overrun_min(ac, 540, 4860, vertical_m=54) == pytest.approx(vertical_min)
+    # half the approach leaves half of the upper part, on top of the vertical part
+    assert A.descent_overrun_min(ac, 540, 2430, vertical_m=54) == pytest.approx(2.25 + vertical_min)
+    # with no approach the whole descent is extra, as without a tail
+    assert A.descent_overrun_min(ac, 540, 0, vertical_m=54) == pytest.approx(5)
+    # 0 is the K-4 rule exactly
+    assert A.descent_overrun_min(ac, 540, 2700, vertical_m=0) == A.descent_overrun_min(ac, 540, 2700)
+
+    # The tail can't be negative, or more than the whole descent.
+    for bad_vertical_m in (-1, 541):
+        with pytest.raises(ValueError):
+            A.descent_overrun_min(ac, 540, 2700, vertical_m=bad_vertical_m)
 
 
 def test_descent_overrun():

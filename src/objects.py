@@ -166,6 +166,12 @@ class Vehicle(Aircraft):
     may have one. waypoint_lookahead_s is the lookahead of a flight controller that
     captures a waypoint 2 * cruise * lookahead before it (BlackSwift's). A vehicle without
     one, such as a PX4 vehicle, carries None.
+
+    Four more since F-2, read from the aircraft's profile: a VTOL's takeoff transition
+    distance (how far out its takeoff item sits), the climb orbit's radius (a VTOL or a
+    fixed wing; a multirotor climbs vertically), a multirotor's horizontal acceleration
+    (required: it sizes the multirotor's inset and corners), and the number of operator
+    hand-offs the plan budgets for.
     """
 
     def __init__(self,
@@ -181,7 +187,11 @@ class Vehicle(Aircraft):
                  firmware_type,
                  hover_speed_ms=0,
                  transition_height_agl_m=None,
-                 waypoint_lookahead_s=None
+                 waypoint_lookahead_s=None,
+                 takeoff_transition_distance_m=None,
+                 climb_orbit_radius_m=None,
+                 horizontal_acceleration_ms2=None,
+                 operator_handoffs=0
                  ):
 
         super().__init__(endurance_min,
@@ -238,6 +248,39 @@ class Vehicle(Aircraft):
             raise ValueError("waypoint_lookahead_s must be positive.")
         self._waypoint_lookahead_s = waypoint_lookahead_s
 
+        # F-2: the phase facts, each belonging to one class of vehicle. A VTOL transitions
+        # on its way to a takeoff point this far out; a vehicle that climbs in an orbit has
+        # its radius; a multirotor accelerates at this rate out of each corner. A fact on
+        # the wrong class is a mistake in the profile, so it raises.
+        if takeoff_transition_distance_m is not None:
+            if not self._is_vtol:
+                raise ValueError("Only a VTOL can have a takeoff transition distance.")
+            if takeoff_transition_distance_m < 0:
+                raise ValueError("takeoff_transition_distance_m cannot be negative.")
+        self._takeoff_transition_distance_m = takeoff_transition_distance_m
+
+        self._is_multirotor = vehicle_type in MULTIROTOR_TYPES
+
+        if climb_orbit_radius_m is not None:
+            if self._is_multirotor:
+                raise ValueError("A multirotor climbs vertically, so it has no climb orbit.")
+            if climb_orbit_radius_m <= 0:
+                raise ValueError("climb_orbit_radius_m must be positive.")
+        self._climb_orbit_radius_m = climb_orbit_radius_m
+
+        if horizontal_acceleration_ms2 is not None:
+            if not self._is_multirotor:
+                raise ValueError("Only a multirotor has a horizontal acceleration.")
+            if horizontal_acceleration_ms2 <= 0:
+                raise ValueError("horizontal_acceleration_ms2 must be positive.")
+        elif self._is_multirotor:
+            raise ValueError("A multirotor needs its horizontal acceleration.")
+        self._horizontal_acceleration_ms2 = horizontal_acceleration_ms2
+
+        if isinstance(operator_handoffs, bool) or not isinstance(operator_handoffs, int) or operator_handoffs < 0:
+            raise ValueError("operator_handoffs must be a whole number, 0 or more.")
+        self._operator_handoffs = operator_handoffs
+
     # Getters and setters for the hover speed, hover capability, and the vehicle and firmware
     # types are below.
     # NOTE: there are no setters for hover speed, hover capability, transition height or
@@ -257,6 +300,26 @@ class Vehicle(Aircraft):
     @property
     def waypoint_lookahead_s(self):
         return self._waypoint_lookahead_s
+
+    @property
+    def takeoff_transition_distance_m(self):
+        return self._takeoff_transition_distance_m
+
+    @property
+    def climb_orbit_radius_m(self):
+        return self._climb_orbit_radius_m
+
+    @property
+    def horizontal_acceleration_ms2(self):
+        return self._horizontal_acceleration_ms2
+
+    @property
+    def operator_handoffs(self):
+        return self._operator_handoffs
+
+    @property
+    def is_multirotor(self):
+        return self._is_multirotor
 
     @property
     def can_hover(self):
@@ -822,7 +885,7 @@ class CandidatePlan:
         self._descent_overrun_min = None
         self._handoff_reserve_min = None
 
-        self._pilot_notes = ()
+        self._pilot_notes: tuple = ()
 
         self._fit_passes = None
 
@@ -833,6 +896,13 @@ class CandidatePlan:
         self._descent_height_m = None
         self._settings = None
         self._profiles = None
+
+        self._grid_waypoints = None
+        self._takeoff_waypoint = None
+        self._top_of_descent_waypoint = None
+        self._low_waypoint = None
+        self._flown_path = None
+        self._aircraft_provisional = False
 
     # Properties:
 
@@ -1048,6 +1118,40 @@ class CandidatePlan:
     def profiles(self):
         return self._profiles
 
+    # F-2: the route split by phase. waypoints is every positional mission item in flight
+    # order -- the takeoff, the climb orbit (an orbiting vehicle's), the grid, the top of
+    # descent (when the approach holds the descent), the low waypoint and the land -- and is
+    # what the .plan and the KMZ are written from. grid_waypoints is the grid alone, line 1's
+    # first turn to the last line's last. The phase waypoints are each None when the plan
+    # has none. The takeoff waypoint is the takeoff item's own point: a VTOL's sits its
+    # transition distance out, anything else's on the pad (launch_waypoint).
+    @property
+    def grid_waypoints(self):
+        return self._grid_waypoints
+
+    @property
+    def takeoff_waypoint(self):
+        return self._takeoff_waypoint
+
+    @property
+    def top_of_descent_waypoint(self):
+        return self._top_of_descent_waypoint
+
+    @property
+    def low_waypoint(self):
+        return self._low_waypoint
+
+    # F-2 (the user's Q8): the route as flown in 3D, (longitude, latitude, metres above sea
+    # level) tuples in flight order -- the vertical climbs and descents, the climb orbit as
+    # a helix, and the descent ramp. Geometry for the maps; it is not written to the .plan.
+    @property
+    def flown_path(self):
+        return self._flown_path
+
+    @property
+    def aircraft_provisional(self):
+        return self._aircraft_provisional
+
     # V2C-2 viewing geometry + RTH assessment. STORED FOR REPORTING ONLY -- outputs and
     # the terminal summary read these. validator, when it is written, must NOT: it has to
     # re-derive every one of them from the plan's own waypoints, so a bug in the builder
@@ -1254,6 +1358,21 @@ class CandidatePlan:
     def set_mission_inputs(self, settings, profiles):
         self._settings = settings
         self._profiles = dict(profiles)
+        return
+
+    def set_phase_waypoints(self, grid_waypoints, takeoff_waypoint, top_of_descent_waypoint, low_waypoint):
+        self._grid_waypoints = list(grid_waypoints)
+        self._takeoff_waypoint = takeoff_waypoint
+        self._top_of_descent_waypoint = top_of_descent_waypoint
+        self._low_waypoint = low_waypoint
+        return
+
+    def set_flown_path(self, flown_path):
+        self._flown_path = tuple(flown_path)
+        return
+
+    def set_aircraft_provisional(self, provisional):
+        self._aircraft_provisional = bool(provisional)
         return
 
     # V2C-2 setters for the viewing geometry and RTH figures (reporting only):

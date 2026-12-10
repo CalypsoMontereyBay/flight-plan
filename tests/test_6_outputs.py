@@ -29,9 +29,12 @@ from pathlib import Path
 
 import pytest
 
+from shapely.geometry import Point
+
 import aircraft_math as A
 import constants as CONST
 import flight_plan_maker
+import geo as G
 import objects as OBJ
 import outputs as OUT
 import planner as P
@@ -125,18 +128,28 @@ MAV_CMD_NAV_LAND = 21
 MAV_CMD_NAV_TAKEOFF = 22
 MAV_CMD_NAV_VTOL_TAKEOFF = 84
 MAV_CMD_NAV_VTOL_LAND = 85
+MAV_CMD_NAV_LOITER_TO_ALT = 31
 MAV_CMD_DO_CHANGE_SPEED = 178
 MAV_CMD_DO_SET_CAM_TRIGG_DIST = 206
 
 MAV_TYPE_FIXED_WING = 1
 MAV_TYPE_QUADROTOR = 2
+MAV_TYPE_HEXAROTOR = 13
 MAV_TYPE_VTOL_TILTROTOR = 21
 MAV_TYPE_VTOL_FIXEDROTOR = 22
 
 MAV_AUTOPILOT_GENERIC = 0
 MAV_AUTOPILOT_PX4 = 12
 
+# MAV_FRAME values (MAVLink common): cruise and loiter items are AMSL (GLOBAL, 0), takeoff
+# and land relative to home (GLOBAL_RELATIVE_ALT, 3), DO items the mission frame (2).
+MAV_FRAME_GLOBAL = 0
+MAV_FRAME_MISSION = 2
+MAV_FRAME_GLOBAL_RELATIVE_ALT = 3
+
 CAMERA_KEYWORDS = ("cam_on", "cam_off")
+# The items with no position: the camera toggles and, since F-2, a multirotor's speed item.
+DO_KEYWORDS = CAMERA_KEYWORDS + ("speed",)
 
 REPO_ROOT = Path(__file__).parent.parent
 
@@ -160,10 +173,13 @@ def _default_plan():
 
 def _vehicle(vehicle_type, hover_speed_ms=0):
     # A QGC-flown PX4 vehicle under any MAVLink identity, with the retired S2's performance as
-    # literals. The planner never branches on vehicle class, so only the writer's output
-    # should change.
+    # literals. Since F-2 a vehicle that orbits carries its orbit's radius (500 m here, the
+    # S3's), and a multirotor its acceleration (3 m/s^2, PX4's MPC_ACC_HOR default) instead.
+    multirotor = vehicle_type in (MAV_TYPE_QUADROTOR, MAV_TYPE_HEXAROTOR)
     return OBJ.Vehicle(90, 15, 3.35, 1.80, 57, 10, 12, 18, vehicle_type, MAV_AUTOPILOT_PX4,
-                       hover_speed_ms=hover_speed_ms)
+                       hover_speed_ms=hover_speed_ms,
+                       climb_orbit_radius_m=None if multirotor else 500,
+                       horizontal_acceleration_ms2=3 if multirotor else None)
 
 
 def _plan_built_with(aircraft=None, mission_request=None):
@@ -203,6 +219,27 @@ def _boat_plan():
         notes="boat launch",
     )
     return _plan_built_with(mission_request=boat_request)
+
+
+def _settings_values(values):
+    # A plan made from settings, as the entry point makes it, for the built-in PX4 profiles.
+    import settings as S
+
+    return P.plan_mission(S.resolve(values, {setting.key: None for setting in S.SETTINGS}))
+
+
+# A boat 2 km north of M1 on a 2 m deck: a hexacopter can't reach M1 from Terrace Point.
+BOAT_DECK = "36.768,-122.02,2"
+
+
+def _hexacopter_plan():
+    # The provisional PX4 hexacopter, launched from and landing on the boat (F-2).
+    return _settings_values({"aircraft": "px4_hexacopter_provisional", "launch": BOAT_DECK})
+
+
+def _px4_vtol_plan():
+    # The provisional PX4 VTOL from Terrace Point (F-2).
+    return _settings_values({"aircraft": "px4_vtol_provisional"})
 
 
 def _fixed_wing_plan():
@@ -260,22 +297,27 @@ def test_plan_aircraft_is_a_vehicle():
 
 def test_item_count_and_order():
     # A waypoint becomes one item, except collect_start and collect_stop, which each add a
-    # camera item: 5N nav + 2N camera + takeoff + land = 7N + 2. Asserted in N, never as 65,
-    # so a Step F grid-size change passes straight through.
+    # camera item. Since F-2 the waypoints carry the phases: the S3, a VTOL, flies takeoff,
+    # loiter-to-altitude, 5N grid navs, a top of descent and a low waypoint (both navs) and
+    # land, so 7N + 2 + the loiter + its homeward navs. Asserted in N, never as a count, so
+    # a grid-size change passes straight through.
     plan = _default_plan()
     items, doc = _serialized(plan)
     qgc_items = doc["mission"]["items"]
     n = plan.total_lines
     assert n is not None
+    homeward_navs = sum(wp is not None for wp in (plan.top_of_descent_waypoint, plan.low_waypoint))
+    assert homeward_navs == 2
 
-    assert len(items) == len(qgc_items) == CONST.V1_POINTS_PER_LINE * n + 2 * n + 2
-    assert len(items) == len(plan.waypoints) + 2 * n
+    assert len(items) == len(qgc_items) == len(plan.waypoints) + 2 * n
+    assert len(plan.waypoints) == CONST.V1_POINTS_PER_LINE * n + 3 + homeward_navs
 
     keywords = [item["Keyword"] for item in items]
-    assert keywords.count("nav") == CONST.V1_POINTS_PER_LINE * n
+    assert keywords.count("nav") == CONST.V1_POINTS_PER_LINE * n + homeward_navs
     assert keywords.count("cam_on") == keywords.count("cam_off") == n
-    assert keywords[0] == "takeoff" and keywords.count("takeoff") == 1
-    assert keywords[-1] == "land" and keywords.count("land") == 1
+    assert keywords[:2] == ["takeoff", "loiter_to_alt"]
+    assert keywords.count("takeoff") == keywords.count("loiter_to_alt") == 1
+    assert keywords[-3:] == ["nav", "nav", "land"] and keywords.count("land") == 1
 
 
 def test_do_jump_ids_are_contiguous_from_one():
@@ -292,6 +334,7 @@ def test_commands_follow_the_mavlink_spec():
     # takeoff and land; the VTOL column is pinned in test_vtol_uses_the_vtol_commands.
     expected = {
         "takeoff": MAV_CMD_NAV_TAKEOFF,
+        "loiter_to_alt": MAV_CMD_NAV_LOITER_TO_ALT,
         "nav": MAV_CMD_NAV_WAYPOINT,
         "cam_on": MAV_CMD_DO_SET_CAM_TRIGG_DIST,
         "cam_off": MAV_CMD_DO_SET_CAM_TRIGG_DIST,
@@ -324,12 +367,16 @@ def test_frames_match_qgcs_own_exports():
         "takeoff": relative,
         "land": relative,
         "nav": (cruise_ref["frame"], cruise_ref["AltitudeMode"]),
+        # The loiter climbs to cruise altitude, so it shares the cruise frame (F-2).
+        "loiter_to_alt": (cruise_ref["frame"], cruise_ref["AltitudeMode"]),
         "cam_on": (do_ref["frame"], None),
         "cam_off": (do_ref["frame"], None),
+        "speed": (do_ref["frame"], None),
     }
-    items, doc = _serialized(_default_plan())
-    for item, qgc_item in zip(items, doc["mission"]["items"]):
-        assert (qgc_item["frame"], qgc_item.get("AltitudeMode")) == expected[item["Keyword"]]
+    for plan in (_default_plan(), _hexacopter_plan()):
+        items, doc = _serialized(plan)
+        for item, qgc_item in zip(items, doc["mission"]["items"]):
+            assert (qgc_item["frame"], qgc_item.get("AltitudeMode")) == expected[item["Keyword"]]
 
 
 def test_key_sets_match_qgcs_own_exports():
@@ -340,13 +387,14 @@ def test_key_sets_match_qgcs_own_exports():
     cruise_ref = _reference_item(exp2, MAV_CMD_NAV_WAYPOINT)
     do_ref = _reference_item(_reference_plan("exp..plan"), MAV_CMD_DO_CHANGE_SPEED)
 
-    items, doc = _serialized(_default_plan())
-    assert set(doc) == set(exp2)
-    assert set(doc["mission"]) == set(exp2["mission"])
+    for plan in (_default_plan(), _hexacopter_plan()):
+        items, doc = _serialized(plan)
+        assert set(doc) == set(exp2)
+        assert set(doc["mission"]) == set(exp2["mission"])
 
-    for item, qgc_item in zip(items, doc["mission"]["items"]):
-        reference = do_ref if item["Keyword"] in CAMERA_KEYWORDS else cruise_ref
-        assert set(qgc_item) == set(reference)
+        for item, qgc_item in zip(items, doc["mission"]["items"]):
+            reference = do_ref if item["Keyword"] in DO_KEYWORDS else cruise_ref
+            assert set(qgc_item) == set(reference)
 
 
 def test_nulls_match_qgcs_own_export():
@@ -359,7 +407,7 @@ def test_nulls_match_qgcs_own_export():
 
     items, doc = _serialized(_default_plan())
     for item, qgc_item in zip(items, doc["mission"]["items"]):
-        if item["Keyword"] in CAMERA_KEYWORDS:
+        if item["Keyword"] in DO_KEYWORDS:
             continue
         assert qgc_item["AMSLAltAboveTerrain"] is None
         if item["Keyword"] == "nav":
@@ -562,7 +610,7 @@ def test_pilot_notes_use_the_plans_own_wind_rating(monkeypatch):
     assert not _notes_saying(_notes_for(monkeypatch, _forecast(12, 12)), "exceeds")
 
     lower_rated = OBJ.Vehicle(90, 10, 3.35, 1.80, 57, 10, 12, 18, MAV_TYPE_FIXED_WING,
-                              MAV_AUTOPILOT_PX4)
+                              MAV_AUTOPILOT_PX4, climb_orbit_radius_m=500)
     notes = _plan_built_with(aircraft=lower_rated).pilot_notes
     assert _notes_saying(notes, "forecast wind at 10 m", "10.0 m/s wind rating", "exceeds")
 
@@ -668,17 +716,33 @@ def test_altitudes_by_class():
     # Cruise flies the plan's own altitude, AMSL. Takeoff and land are relative to home: the
     # land altitude must be 0 (anything else lands above or below the pad), and the
     # climb-out must sit above the pad and below the cruise altitude. Both takeoff branches:
-    # the default S3 transitions, and a fixed wing climbs out.
+    # the default S3 transitions, and a fixed wing climbs out. Since F-2 the low waypoint is
+    # the one nav item below cruise: 10 m above the land site (the user's Q6), AMSL.
     for plan in (_default_plan(), _fixed_wing_plan()):
         cruise_altitude_m = plan.mission_request.altitude
         items, doc = _serialized(plan)
-        by_keyword = {}
+        by_action = {}
         for item, qgc_item in zip(items, doc["mission"]["items"]):
-            by_keyword.setdefault(item["Keyword"], []).append(qgc_item)
+            if item["Keyword"] == "nav":
+                by_action.setdefault(item["Source_Action"], []).append(qgc_item)
+            else:
+                by_action.setdefault(item["Keyword"], []).append(qgc_item)
 
-        assert all(nav["Altitude"] == cruise_altitude_m for nav in by_keyword["nav"])
-        assert by_keyword["land"][0]["Altitude"] == 0
-        assert 0 < by_keyword["takeoff"][0]["Altitude"] < cruise_altitude_m
+        low = by_action.pop(CONST.WAYPOINT_ACTION_LOW_APPROACH, [])
+        assert all(qgc_item["Altitude"] == cruise_altitude_m for action, qgc_items in by_action.items()
+                   if action not in ("takeoff", "land") for qgc_item in qgc_items if "Altitude" in qgc_item)
+        assert by_action["land"][0]["Altitude"] == 0
+        assert 0 < by_action["takeoff"][0]["Altitude"] < cruise_altitude_m
+        if low:
+            assert low[0]["Altitude"] == plan.mission_request.land_site.elevation_m + 10
+            assert low[0]["frame"] == MAV_FRAME_GLOBAL
+
+    # A multirotor climbs straight up to the mission altitude, given above home (F-2).
+    hexacopter = _hexacopter_plan()
+    _, doc = _serialized(hexacopter)
+    takeoff = doc["mission"]["items"][0]
+    assert takeoff["command"] == MAV_CMD_NAV_TAKEOFF and takeoff["frame"] == MAV_FRAME_GLOBAL_RELATIVE_ALT
+    assert takeoff["Altitude"] == hexacopter.mission_request.altitude - 2
 
     # A fixed wing climbs out to the height QGC kept when it loaded and saved our S2 plan.
     _, doc = _serialized(_fixed_wing_plan())
@@ -727,8 +791,9 @@ def test_neutral_items_are_read_only_and_distinct():
 def test_home_is_the_launch_site():
     # Home is wherever THIS plan launches, at its own height above sea level (F-1, WP-7):
     # Terrace Point's 16 m from the shore, a 2 m deck from a boat. Asserted on a boat launch as
-    # well as the shore, because a hardcoded site passes on the shore plan alone. The takeoff
-    # item still sits on the pad until F-2 moves a VTOL's out.
+    # well as the shore, because a hardcoded site passes on the shore plan alone. Since F-2 a
+    # VTOL's takeoff item sits 300 m out toward the climb point, so home is never read from it;
+    # a fixed wing's takeoff item stays on home.
     deck = OBJ.Site(None, CONST.M1_MOORING_LAT + 0.018, CONST.M1_MOORING_LONG, 2.0)
     boat = _plan_built_with(mission_request=OBJ.MissionRequest(
         "boat launch", deck, deck, P._BUILT_IN_SITES["m1"], CONST.V1_DEFAULT_AIRCRAFT_ALTITUDE_m,
@@ -743,8 +808,20 @@ def test_home_is_the_launch_site():
         launch = plan.mission_request.launch_site
 
         assert home == [launch.latitude, launch.longitude, launch.elevation_m]
-        assert takeoff["params"][4:6] == home[:2]
+        # The S3's takeoff item: 300 m from home (QGC's default transition distance), on the
+        # bearing to the climb point. The literal is the 2026-11-06 decision.
+        takeoff_point = Point(takeoff["params"][5], takeoff["params"][4])
+        home_point = Point(home[1], home[0])
+        assert G.distance_between(home_point, takeoff_point) == pytest.approx(300, abs=1e-6)
+        assert G.bearing_between(home_point, takeoff_point) == pytest.approx(
+            G.bearing_between(home_point, plan.climb_waypoint), abs=1e-6
+        )
         homes.append(home)
+
+    # A fixed wing and a multirotor take off from home itself.
+    for plan in (_fixed_wing_plan(), _hexacopter_plan()):
+        _, doc = _serialized(plan)
+        assert doc["mission"]["items"][0]["params"][4:6] == doc["mission"]["plannedHomePosition"][:2]
 
     shore_home, boat_home = homes
     assert shore_home == [36.94840, -122.06538, 16]
@@ -762,6 +839,7 @@ def test_vtol_uses_the_vtol_commands():
             commands.setdefault(item["Keyword"], set()).add(qgc_item["command"])
 
         assert commands["takeoff"] == {MAV_CMD_NAV_VTOL_TAKEOFF}
+        assert commands["loiter_to_alt"] == {MAV_CMD_NAV_LOITER_TO_ALT}
         assert commands["land"] == {MAV_CMD_NAV_VTOL_LAND}
         assert commands["nav"] == {MAV_CMD_NAV_WAYPOINT}
         assert commands["cam_on"] == commands["cam_off"] == {MAV_CMD_DO_SET_CAM_TRIGG_DIST}
@@ -781,7 +859,8 @@ def test_vtol_takeoff_climbs_to_the_transition_height():
 
     # A VTOL that carries its own transition height takes off to that, not to the standard.
     own_height = OBJ.Vehicle(90, 15, 3.35, 1.80, 57, 10, 12, 18, MAV_TYPE_VTOL_TILTROTOR,
-                             MAV_AUTOPILOT_PX4, hover_speed_ms=5, transition_height_agl_m=15)
+                             MAV_AUTOPILOT_PX4, hover_speed_ms=5, transition_height_agl_m=15,
+                             climb_orbit_radius_m=500)
     plan = _plan_built_with(aircraft=own_height)
     assert plan.transition_height_agl_m == 15
     _, doc = _serialized(plan)
@@ -793,18 +872,114 @@ def test_vtol_takeoff_climbs_to_the_transition_height():
 
 def test_multirotor_uses_standard_commands_and_its_hover_speed():
     # A multirotor takes off vertically but never transitions, so it is not a VTOL: plain
-    # takeoff and land. Its hover speed reaches the header, where a fixed wing's is 0.
+    # takeoff and land, and no loiter (it climbs straight up, F-2). Its hover speed reaches
+    # the header, where a fixed wing's is 0.
     plan = _plan_built_with(aircraft=_vehicle(MAV_TYPE_QUADROTOR, hover_speed_ms=5))
     _, doc = _serialized(plan)
     mission = doc["mission"]
 
     assert mission["items"][0]["command"] == MAV_CMD_NAV_TAKEOFF
     assert mission["items"][-1]["command"] == MAV_CMD_NAV_LAND
+    assert MAV_CMD_NAV_LOITER_TO_ALT not in {item["command"] for item in mission["items"]}
     assert mission["vehicleType"] == MAV_TYPE_QUADROTOR
     assert mission["hoverSpeed"] == 5
 
     _, fixed_wing_doc = _serialized(_fixed_wing_plan())
     assert fixed_wing_doc["mission"]["hoverSpeed"] == 0
+
+
+def test_a_px4_vtol_flies_the_agreed_phase_items():
+    # The 2026-11-06 design, with the user's 2026-12-10 answers: VTOL takeoff at the
+    # transition height toward a point 300 m out, a loiter-to-altitude at the climb point
+    # (heading required, the orbit's radius, exit on the tangent), the grid, a top of descent
+    # and a low waypoint 10 m over the land site, then VTOL land on the pad.
+    plan = _px4_vtol_plan()
+    items, doc = _serialized(plan)
+    qgc_items = doc["mission"]["items"]
+    commands = [qgc_item["command"] for qgc_item in qgc_items]
+
+    assert commands[:2] == [MAV_CMD_NAV_VTOL_TAKEOFF, MAV_CMD_NAV_LOITER_TO_ALT]
+    assert commands[-3:] == [MAV_CMD_NAV_WAYPOINT, MAV_CMD_NAV_WAYPOINT, MAV_CMD_NAV_VTOL_LAND]
+    assert [item["Source_Action"] for item in items[-3:-1]] == [
+        CONST.WAYPOINT_ACTION_TOP_OF_DESCENT, CONST.WAYPOINT_ACTION_LOW_APPROACH,
+    ]
+
+    takeoff, loiter = qgc_items[0], qgc_items[1]
+    assert plan.takeoff_waypoint is not None and plan.climb_waypoint is not None
+    assert takeoff["frame"] == MAV_FRAME_GLOBAL_RELATIVE_ALT and takeoff["Altitude"] == 10
+    assert takeoff["params"][4:6] == [plan.takeoff_waypoint.latitude, plan.takeoff_waypoint.longitude]
+
+    climb = plan.climb_waypoint
+    assert loiter["frame"] == MAV_FRAME_GLOBAL and loiter["AltitudeMode"] == 2
+    assert loiter["params"] == [1, 80, 0, 1, climb.latitude, climb.longitude, plan.mission_request.altitude]
+    assert loiter["Altitude"] == plan.mission_request.altitude
+
+    low, land = qgc_items[-2], qgc_items[-1]
+    assert low["Altitude"] == 16 + 10 and low["frame"] == MAV_FRAME_GLOBAL
+    assert land["params"][4:6] == doc["mission"]["plannedHomePosition"][:2]
+
+    # No speed item: a VTOL flies its own airspeed trim (only a multirotor gets one).
+    assert MAV_CMD_DO_CHANGE_SPEED not in commands
+    assert doc["mission"]["vehicleType"] == MAV_TYPE_VTOL_FIXEDROTOR
+    assert doc["mission"]["firmwareType"] == MAV_AUTOPILOT_PX4
+
+
+def test_a_hexacopter_flies_the_agreed_phase_items():
+    # A multirotor climbs straight up over the pad to the mission altitude, then a speed
+    # item sets its cruise (ground speed, throttle unchanged, as QGC writes it for a
+    # multirotor), flies the grid, descends to a low waypoint 10 m over the land point, and
+    # lands vertically. No loiter: it has no climb orbit.
+    plan = _hexacopter_plan()
+    items, doc = _serialized(plan)
+    qgc_items = doc["mission"]["items"]
+    commands = [qgc_item["command"] for qgc_item in qgc_items]
+    home = doc["mission"]["plannedHomePosition"]
+
+    assert commands[:2] == [MAV_CMD_NAV_TAKEOFF, MAV_CMD_DO_CHANGE_SPEED]
+    assert commands[-1] == MAV_CMD_NAV_LAND
+    assert MAV_CMD_NAV_LOITER_TO_ALT not in commands
+
+    speed = qgc_items[1]
+    assert speed["params"] == [1, 10, -1, 0, 0, 0, 0]
+    assert speed["frame"] == MAV_FRAME_MISSION and "Altitude" not in speed
+
+    takeoff = qgc_items[0]
+    assert takeoff["params"][4:6] == home[:2]
+    assert takeoff["Altitude"] == plan.mission_request.altitude - home[2]
+
+    low = qgc_items[-2]
+    assert items[-2]["Source_Action"] == CONST.WAYPOINT_ACTION_LOW_APPROACH
+    assert low["params"][4:6] == home[:2] and low["Altitude"] == home[2] + 10
+
+    mission = doc["mission"]
+    assert (mission["vehicleType"], mission["firmwareType"]) == (MAV_TYPE_HEXAROTOR, MAV_AUTOPILOT_PX4)
+    assert mission["cruiseSpeed"] == mission["hoverSpeed"] == 10
+
+
+def test_every_vehicle_keeps_its_own_acceptance_radius():
+    # The user's Q23 (2026-11-06), made in F-2: every nav item's acceptance radius (param2)
+    # is 0, so each vehicle uses its own. The S2-era 28.5 m is gone.
+    for plan in (_default_plan(), _px4_vtol_plan(), _hexacopter_plan(), _fixed_wing_plan()):
+        _, doc = _serialized(plan)
+        navs = [item for item in doc["mission"]["items"] if item["command"] == MAV_CMD_NAV_WAYPOINT]
+        assert navs and all(item["params"][1] == 0 for item in navs)
+
+
+def test_px4_plans_carry_their_pilot_notes():
+    # A provisional profile says so first; a PX4 vehicle is told to set TRIG_MODE=4; only a
+    # profile with hand-offs (the S3's two) gets the hand-off note (F-2).
+    for plan in (_px4_vtol_plan(), _hexacopter_plan()):
+        notes = plan.pilot_notes
+        assert plan.profiles is not None
+        assert notes[0] == CONST.PILOT_NOTE_PROVISIONAL_AIRCRAFT.format(name=plan.profiles["aircraft"]["name"])
+        assert CONST.PILOT_NOTE_TRIG_MODE in notes and "TRIG_MODE=4" in CONST.PILOT_NOTE_TRIG_MODE
+        assert not _notes_saying(notes, "hand-off")
+        assert notes[-1] == CONST.RPIC_NOTE_FINAL_FRAME
+
+    s3_notes = _default_plan().pilot_notes
+    assert CONST.PILOT_NOTE_TRIG_MODE not in s3_notes
+    assert not _notes_saying(s3_notes, "PROVISIONAL")
+    assert CONST.PILOT_NOTE_HANDOFF.format(count=2, times="times", reserve_min=1) in s3_notes
 
 
 def test_bad_input_fails_loudly():
@@ -1114,13 +1289,16 @@ def test_kmz_has_one_placemark_per_position_item_in_flight_order():
     # The KMZ is the neutral item list's positional items and nothing else: the camera
     # items became actions instead (pinned below). Indices run from 0, monotonously, as
     # DJI requires, and every coordinate is its neutral item's, in order.
-    plan = _default_plan()
-    items = [item for item in OUT._plan_items(plan) if item["Keyword"] != "cam_on" and item["Keyword"] != "cam_off"]
-    placemarks = list(_wayline_placemarks(plan))
-    n = plan.total_lines
-    assert n is not None
+    # Since F-2 the loiter is a placemark too, and a multirotor's speed item writes nothing.
+    for plan in (_default_plan(), _hexacopter_plan()):
+        _check_kmz_placemarks(plan)
 
-    assert len(placemarks) == len(items) == CONST.V1_POINTS_PER_LINE * n + 2
+
+def _check_kmz_placemarks(plan):
+    items = [item for item in OUT._plan_items(plan) if item["Keyword"] not in DO_KEYWORDS]
+    placemarks = list(_wayline_placemarks(plan))
+
+    assert len(placemarks) == len(items) == len(plan.waypoints)
     assert [_placemark_index(p) for p in placemarks] == list(range(len(placemarks)))
     for placemark, item in zip(placemarks, items):
         assert _placemark_coordinates(placemark) == f"{item['Longitude']:.8f},{item['Latitude']:.8f}"

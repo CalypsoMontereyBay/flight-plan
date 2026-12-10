@@ -143,7 +143,7 @@ SETTINGS = (
     Setting(
         key="aircraft",
         kind="reference",
-        unit="a built-in name (blackswift_s3), or from F-2 a path to a profile file",
+        unit="a built-in name (blackswift_s3, px4_hexacopter_provisional, px4_vtol_provisional) or a path to your aircraft profile file",
         default=REQUIRED,
         help="The aircraft profile the plan is made for.",
     ),

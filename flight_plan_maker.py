@@ -103,6 +103,9 @@ def _climb_orbit_text(plan):
     """
 
     climb_wp = plan.climb_waypoint
+    if climb_wp is None:
+        # A multirotor climbs straight up over the pad (F-2).
+        return f"none: it climbs vertically over the pad to {plan.mission_request.altitude} m"
     if plan.transition_height_agl_m is None:
         climb_from = "the pad"
     else:
@@ -112,6 +115,14 @@ def _climb_orbit_text(plan):
         f"{plan.climb_orbit_radius_m:g} m radius around {climb_wp.latitude:.5f}, "
         f"{climb_wp.longitude:.5f}, from {climb_from} to {plan.mission_request.altitude} m"
     )
+
+
+def _aircraft_text(plan):
+    # The profile's name and MAVLink class, marked when it is a provisional stand-in (F-2).
+    aircraft = plan.aircraft
+    name = plan.profiles["aircraft"]["name"] if plan.profiles else "BlackSwift S3"
+    marker = " -- PROVISIONAL" if plan.aircraft_provisional and "PROVISIONAL" not in name.upper() else ""
+    return f"{name} ({aircraft.vehicle_type_name}, MAVLink {aircraft.vehicle_type}){marker}"
 
 
 def _timezone_name(plan):
@@ -144,6 +155,7 @@ def _print_summary(plan, kml_path, png_path, json_path, mission_datetime, settin
             print(f"  {key:<15} {json.dumps(entry['value'])}{marker}")
 
     print(f"Mission : {plan.name}")
+    print(f"Aircraft: {_aircraft_text(plan)}")
     print(f"When    : {local_dt:%Y-%m-%d %H:%M} {zone_name}  ({mission_datetime:%Y-%m-%d %H:%M} UTC)")
     print(f"Lines   : {plan.total_lines}  |  Glint Score: {plan.score}")
     print(f"Total Flight Duration: {round(plan.duration, 1)} min")
@@ -212,6 +224,13 @@ def _plan_json(plan):
     zone_name = _timezone_name(plan)
     weather = plan.weather
     climb_wp = plan.climb_waypoint
+    climb_orbit = None
+    if climb_wp is not None:
+        climb_orbit = {
+            "radius_m": plan.climb_orbit_radius_m, "latitude": climb_wp.latitude,
+            "longitude": climb_wp.longitude, "transition_height_agl_m": plan.transition_height_agl_m,
+            "to_altitude_m": plan.mission_request.altitude,
+        }
     forecast = None
     if weather.wind_is_measured:
         forecast = {
@@ -238,11 +257,11 @@ def _plan_json(plan):
         },
         "departure_bearing_deg": plan.departure_bearing_deg,
         "approach_bearing_deg": plan.approach_bearing_deg,
-        "climb_orbit": {
-            "radius_m": plan.climb_orbit_radius_m, "latitude": climb_wp.latitude,
-            "longitude": climb_wp.longitude, "transition_height_agl_m": plan.transition_height_agl_m,
-            "to_altitude_m": plan.mission_request.altitude,
+        "aircraft": {
+            "name": plan.profiles["aircraft"]["name"], "vehicle_type": plan.aircraft.vehicle_type,
+            "provisional": plan.aircraft_provisional,
         },
+        "climb_orbit": climb_orbit,
         "design_wind_ms": plan.mission_request.design_wind_aloft_ms,
         "collection_inset_m": plan.collection_inset_m,
         "line_one_lead_in": {"pushback_m": plan.entry_pushback_m, "arrival_angle_deg": plan.entry_arrival_angle_deg},

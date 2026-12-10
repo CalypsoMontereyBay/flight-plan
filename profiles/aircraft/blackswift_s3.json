@@ -1,0 +1,36 @@
+{
+    "name": "BlackSwift S3",
+    "notes": [
+        "The default regression aircraft since Step K (2026-10-27); a tri-motor VTOL flown through BlackSwift's own flight management system, not PX4.",
+        "Given (the user and BlackSwift, 2026-10-18): 90 min endurance, 21 m/s cruise, 15 m/s wind rating, 12 m/s stall, transition at 10-15 m AGL (the engine standard is 10 m).",
+        "Derived: turn radius 77.6 m is the S2's 30.1 deg bank flown at 21 m/s, V^2 / (g tan(bank)), to be confirmed with BlackSwift. Turn penalty 0 s, because a fly-by arc is shorter than the corner the route already counts.",
+        "PROVISIONAL: climb 3.35 and descent 1.80 m/s are the end-of-life S2's; BlackSwift declined to share the S3's (2026-10-27).",
+        "Hover speed 1 m/s (the user, 2026-10-27): the S3 is not designed to travel laterally in hover. MAVLink 21 (tilt-rotor VTOL) on firmware 0 (generic), because it is not PX4.",
+        "Waypoint lookahead 3.0 s is a constant of BlackSwift's flight management system: it captures a waypoint 2 * cruise * lookahead (126 m) early.",
+        "Climb orbit 500 m: BlackSwift recommends 300-500 m, or as large as is legal (2026-10-18). Two operator hand-offs: it orbits after the takeoff file and after the last mission waypoint.",
+        "Payload: the Calypso SST camera, a FLIR Boson (unconfirmed), still on the Grey Paper FOV numbers, pitched 30 deg forward along-track."
+    ],
+    "vehicle_type": 21,
+    "firmware_type": 0,
+    "endurance_min": 90,
+    "cruise_speed_ms": 21,
+    "wind_rating_ms": 15,
+    "climb_rate_ms": 3.35,
+    "descent_rate_ms": 1.8,
+    "turn_radius_m": 77.6,
+    "turn_penalty_s": 0,
+    "stall_speed_ms": 12,
+    "hover_speed_ms": 1,
+    "transition_height_agl_m": 10,
+    "takeoff_transition_distance_m": 300,
+    "climb_orbit_radius_m": 500,
+    "waypoint_lookahead_s": 3,
+    "operator_handoffs": 2,
+    "payload": {
+        "sensor_name": "FLIR Boson -- PROVISIONAL",
+        "cross_track_fov_deg": 48,
+        "along_track_fov_deg": 36.8,
+        "mounting": "along_track",
+        "off_nadir_deg": 30
+    }
+}

@@ -15,9 +15,15 @@ _Avoid_: Launch point (for the spot itself), home
 The set of parallel science lines the aircraft flies to image the sea surface.
 _Avoid_: Lawnmower, survey pattern
 
+**Takeoff point**:
+Where a VTOL's takeoff item sits: its takeoff transition distance (300 m) out from the pad
+toward the climb orbit, at its transition height. It finishes transitioning to forward
+flight on the way there. Any other aircraft's takeoff point is the pad.
+_Avoid_: Takeoff waypoint (for the pad), launch point
+
 **Climb orbit**:
-The circle the aircraft climbs in, from its transition height to mission altitude, before
-the transit begins.
+The circle a VTOL or fixed wing climbs in, from its transition height to mission altitude,
+before the transit begins. A multirotor has none: it climbs straight up over the pad.
 _Avoid_: Takeoff loiter, climb-out (for the circle)
 
 **Transit**:
@@ -28,10 +34,46 @@ _Avoid_: Commute, ferry
 **Approach**:
 The descending end of the return transit, toward the landing pad.
 
+**Top of descent**:
+The waypoint where the aircraft leaves cruise altitude for the approach: one descent
+distance before the low waypoint. Left out when the approach is too short to hold the
+descent, or when the aircraft would skip it.
+_Avoid_: TOD (in prose), descent point
+
+**Low waypoint**:
+The last waypoint before landing, 10 m above the landing site: a VTOL's 300 m out on the
+approach, a multirotor's straight over the land point.
+_Avoid_: Approach point, final waypoint
+
+**Flown path**:
+The route as flown in three dimensions, from pad to pad: the vertical climbs and descents,
+the climb orbit as a helix and the descent along the approach. Geometry for the maps; the
+mission file holds only the waypoints.
+_Avoid_: Track, route (for the 3D path)
+
 **Pad leg**:
 The short flight between a pad and the nearest point of the route that keeps the standoff,
 including the takeoff and the landing themselves.
 _Avoid_: Shore crossing, exempt leg
+
+### The aircraft
+
+**Aircraft profile**:
+One aircraft's numbers in a JSON file: its MAVLink type and firmware, its performance, its
+class's phase facts, its operator hand-offs and its payload. A built-in's name or a path to
+the user's own file names it.
+_Avoid_: Aircraft config, vehicle file
+
+**Provisional profile**:
+A built-in aircraft profile marked provisional: a stand-in, not a real airframe's numbers.
+Every plan made with one says so first in its pilot notes.
+_Avoid_: Default aircraft, test aircraft (for the profile itself)
+
+**Operator hand-off**:
+A point in the flight where the aircraft holds until the pilot moves it on, as the S3 does
+after its climb and after the last waypoint. A profile gives how many; each is budgeted a
+minute.
+_Avoid_: Pause, hold (alone)
 
 ### Keeping clear
 
@@ -81,8 +123,11 @@ _Avoid_: DJI plan (for our file), waypoint file (alone)
 
 ## Relationships
 
-- A plan's route runs: **Pad leg** out, **Climb orbit**, **Transit**, **Grid**, **Approach**,
+- A plan's route runs: **Pad leg** out (through a VTOL's **Takeoff point**), **Climb orbit**,
+  **Transit**, **Grid**, **Approach** (from the **Top of descent** to the **Low waypoint**),
   **Pad leg** in
+- An **Aircraft profile**'s class decides which of those parts its plan has: a multirotor
+  has no **Climb orbit**, and its **Takeoff point** is the pad
 - Inside an **NROZ**, in the airspace below 1,000 ft AGL, every part of the route except
   the two **Pad legs** keeps the **Standoff** from every **Offshore rock or island** and
   from the mainland shore

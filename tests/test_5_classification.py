@@ -33,14 +33,28 @@ def _point(waypoint):
 
 
 def test_route_shape_and_endpoints():
+    # Since F-2 the waypoints carry the phases around the grid: the S3, a VTOL, takes off
+    # toward a point 300 m out, climbs in its orbit, flies the grid, and comes home over a
+    # top of descent and a low waypoint to its land point.
     plan = _plan()
     wps = plan.waypoints
+    grid = plan.grid_waypoints
     N = plan.total_lines
-    assert N is not None                                     # a built plan always has its metrics populated
+    assert N is not None and grid is not None                # a built plan always has its metrics populated
 
-    assert len(wps) == CONST.V1_POINTS_PER_LINE * N + 2      # grid + launch + land
-    assert wps[0].action == CONST.WAYPOINT_ACTION_LAUNCH
-    assert wps[-1].action == CONST.WAYPOINT_ACTION_LAND
+    assert len(grid) == CONST.V1_POINTS_PER_LINE * N
+    takeoff, climb = plan.takeoff_waypoint, plan.climb_waypoint
+    top, low, land = plan.top_of_descent_waypoint, plan.low_waypoint, plan.land_waypoint
+    assert takeoff is not None and climb is not None and land is not None
+    assert top is not None and low is not None               # the shore's long approach holds the descent
+    phases = [takeoff, climb]
+    homeward = [top, low, land]
+    assert wps == phases + grid + homeward
+    assert [wp.action for wp in phases + homeward] == [
+        CONST.WAYPOINT_ACTION_LAUNCH, CONST.WAYPOINT_ACTION_CLIMB_ORBIT,
+        CONST.WAYPOINT_ACTION_TOP_OF_DESCENT, CONST.WAYPOINT_ACTION_LOW_APPROACH,
+        CONST.WAYPOINT_ACTION_LAND,
+    ]
 
 
 def test_action_counts():
@@ -61,7 +75,7 @@ def test_action_counts():
 
 def test_collection_ordering():
     plan = _plan()
-    grid = plan.waypoints[1:-1]
+    grid = plan.grid_waypoints
 
     for leg in _legs(grid):
         actions = [w.action for w in leg]
@@ -86,7 +100,8 @@ def test_heading_safety():
     # already pins its behaviour against hard literals.
     plan = _plan()
     sun_az = plan.sun_state.azimuth
-    grid = plan.waypoints[1:-1]
+    grid = plan.grid_waypoints
+    assert grid is not None
 
     for leg in _legs(grid):
         start = Point(leg[0].longitude, leg[0].latitude)
@@ -128,22 +143,33 @@ def test_transit_bearings_measure_the_final_route():
     #
     # Since K-4 the aircraft departs for the climb point, and since F-1 (WP-4) the climb point
     # is placed toward line 1's first turn before Strat 1 moves it, so the departure is read
-    # off the pad and the climb point, not the moved waypoint.
+    # off the pad and the climb point, not the moved waypoint. Since F-2 the route's first
+    # waypoint is the S3's takeoff point, so the pad is the plan's launch waypoint, and the
+    # last leg into the land point starts at the low waypoint.
     plan = _plan()
     wps = plan.waypoints
     climb = plan.climb_waypoint
-    assert climb is not None
+    assert climb is not None and plan.low_waypoint is not None
 
-    pad_out = Point(wps[0].longitude, wps[0].latitude)
-    last_grid = Point(wps[-2].longitude, wps[-2].latitude)
-    pad_in = Point(wps[-1].longitude, wps[-1].latitude)
+    pad_out = _point(plan.launch_waypoint)
+    last_leg = _point(wps[-2])
+    pad_in = _point(wps[-1])
+    assert wps[-2] is plan.low_waypoint
 
     assert plan.departure_bearing_deg == pytest.approx(
         G.bearing_between(pad_out, climb), abs=1e-6
     )
     assert plan.approach_bearing_deg == pytest.approx(
-        G.bearing_between(last_grid, pad_in), abs=1e-6
+        G.bearing_between(last_leg, pad_in), abs=1e-6
     )
+
+    # The low waypoint lies on the line from the last grid waypoint home, so the approach
+    # is the bearing the exit corner sets, to within the geodesic's own bend.
+    grid = plan.grid_waypoints
+    assert grid is not None
+    assert P._angular_distance(
+        plan.approach_bearing_deg, G.bearing_between(_point(grid[-1]), pad_in)
+    ) < 0.1
 
 
 def test_shore_approach_tracks_the_m1_reciprocal():
@@ -154,7 +180,7 @@ def test_shore_approach_tracks_the_m1_reciprocal():
     # is a property of THIS geometry, not a law, which is why a boat launch gets its own
     # assertion in Tier 3.
     plan = _plan()
-    pad = Point(plan.waypoints[0].longitude, plan.waypoints[0].latitude)
+    pad = _point(plan.launch_waypoint)
     m1 = Point(CONST.M1_MOORING_LONG, CONST.M1_MOORING_LAT)
 
     outbound_to_m1 = G.bearing_between(pad, m1)
@@ -192,7 +218,7 @@ def test_camera_starts_an_inset_past_every_turn():
         # box edge. Extend by any other inset and the box's first metres go unimaged.
         box_edge_m = plan.line_length_m / 2 + plan.parallax_m
 
-        for index, leg in enumerate(_legs(plan.waypoints[1:-1])):
+        for index, leg in enumerate(_legs(plan.grid_waypoints)):
             in_turn, collect_start, center, collect_stop, out_turn = (_point(w) for w in leg)
             lead_in = inset + pushback if index == 0 else inset
 
@@ -215,17 +241,18 @@ def test_line_one_entry_meets_the_turn_rule():
         A.entry_pushback_m(plan.aircraft, plan.mission_request.design_wind_aloft_ms, angle)
     )
 
-    wps = plan.waypoints
+    grid = plan.grid_waypoints
+    assert grid is not None
     flown = P._angular_distance(
-        G.bearing_between(climb, _point(wps[1])),
-        G.bearing_between(_point(wps[1]), _point(wps[2])),
+        G.bearing_between(climb, _point(grid[0])),
+        G.bearing_between(_point(grid[0]), _point(grid[1])),
     )
     assert 0 <= flown - angle < 1
 
     # the moved waypoint stays on line 1's axis
     assert P._angular_distance(
-        G.bearing_between(_point(wps[1]), _point(wps[2])),
-        G.bearing_between(_point(wps[2]), _point(wps[3])),
+        G.bearing_between(_point(grid[0]), _point(grid[1])),
+        G.bearing_between(_point(grid[1]), _point(grid[2])),
     ) == pytest.approx(0, abs=0.5)
 
     # A turn of 90 deg or less needs no pushback, and line 1 keeps the plain inset. 08:00
@@ -237,7 +264,8 @@ def test_line_one_entry_meets_the_turn_rule():
     assert gentle.entry_arrival_angle_deg <= 90
     assert gentle.entry_pushback_m == 0
 
-    gentle_wps = gentle.waypoints
-    assert G.distance_between(_point(gentle_wps[1]), _point(gentle_wps[2])) == pytest.approx(
+    gentle_grid = gentle.grid_waypoints
+    assert gentle_grid is not None
+    assert G.distance_between(_point(gentle_grid[0]), _point(gentle_grid[1])) == pytest.approx(
         gentle.collection_inset_m, abs=1.0
     )

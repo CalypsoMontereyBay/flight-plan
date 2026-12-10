@@ -1,0 +1,27 @@
+{
+    "name": "PX4 hexacopter (PROVISIONAL)",
+    "provisional": true,
+    "notes": [
+        "PROVISIONAL (F-2, 2026-12-10): a stand-in for the user's test hexacopter until its real numbers arrive. Replace it with your own profile file.",
+        "PX4 parameter defaults where they exist: climb 3 m/s (MPC_Z_V_AUTO_UP), descent 1.5 m/s (MPC_Z_V_AUTO_DN), horizontal acceleration 3 m/s^2 (MPC_ACC_HOR). Assumed: 30 min endurance, 10 m/s cruise and hover, 10 m/s wind rating.",
+        "MAVLink 13 (hexarotor) on PX4 (12). No operator hand-offs. It cannot reach M1 from Terrace Point: plan it from a boat.",
+        "Payload: the Calypso SST camera, hard-mounted with pitch compensated in the mount, 30 deg off-nadir along-track."
+    ],
+    "vehicle_type": 13,
+    "firmware_type": 12,
+    "endurance_min": 45,
+    "cruise_speed_ms": 10,
+    "wind_rating_ms": 10,
+    "climb_rate_ms": 3,
+    "descent_rate_ms": 1.5,
+    "hover_speed_ms": 10,
+    "horizontal_acceleration_ms2": 3,
+    "operator_handoffs": 0,
+    "payload": {
+        "sensor_name": "FLIR Boson -- PROVISIONAL",
+        "cross_track_fov_deg": 48,
+        "along_track_fov_deg": 36.8,
+        "mounting": "along_track",
+        "off_nadir_deg": 30
+    }
+}

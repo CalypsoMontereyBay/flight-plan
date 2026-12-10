@@ -1,7 +1,8 @@
 # Calypso Flight Planning Engine — V2
 
-A **sun-aware** flight-planning engine for an uncrewed aircraft (currently the BlackSwift S3,
-a tilt-rotor VTOL) that collects ocean-color and Sea Surface Temperature data. The aircraft can only
+A **sun-aware** flight-planning engine for an uncrewed aircraft (by default the BlackSwift S3,
+a tilt-rotor VTOL; since Step F-2 any aircraft an aircraft profile describes, with a
+provisional PX4 VTOL and PX4 hexacopter built in) that collects ocean-color and Sea Surface Temperature data. The aircraft can only
 collect valid science when its science legs are flown **90° in azimuth relative
 to the sun** (to avoid sun glint), so the engine builds a lawnmower data collection grid centered on the M1 Mooring Station in the Pacific Ocean, orients it for minimum glint, picks the launch-nearest corner as the start, and exports the route for review.
 
@@ -58,14 +59,25 @@ sun-oriented geometry this engine exists to compute. Camera control is **baked i
 file** using distance-based triggering, both to cut pilot workload and because constant
 ground spacing holds regardless of what wind does to ground speed.
 
-The S3 takes off vertically, transitions to forward flight 10 m above the pad, and climbs
-in an orbit to mission altitude before it heads out. The engine places that **climb orbit**
-600 m out from the pad on the departure bearing, so the whole orbit stays clear of it. On
-the way home the aircraft **descends along the approach**, transitions back to hover 10 m
-over the pad, and lands vertically. Every VTOL transitions at 10 m. The `.plan` ends with a
-plain **land item at the pad** (a vertical landing for a VTOL), and the **approach direction is a recommendation to the
-RPIC**, not part of the flight plan. The pilot can take manual control of the landing, as
-with any QGC plan.
+**Each class of aircraft flies its own takeoff and landing** (Step F-2, 2026-12-10):
+
+- **A VTOL** (the S3, or the PX4 VTOL) takes off vertically to 10 m above the pad and
+  transitions toward a **takeoff point** 300 m out (QGC's default), so a PX4 VTOL knows which
+  way to go. It then climbs in a **climb orbit** to mission altitude: a loiter-to-altitude item
+  whose centre sits one orbit radius past the takeoff point, or one radius plus 100 m from
+  the pad if that is further (800 m out for the S3's 500 m orbit, 380 m for the PX4 VTOL's
+  80 m). On the way home it leaves cruise altitude at a **top of descent**, descends along
+  the approach to a **low waypoint** 10 m above the landing site and 300 m out, and then
+  VTOL-lands on the pad.
+- **A multirotor** (the PX4 hexacopter) climbs straight up over the pad to mission
+  altitude, and a speed item sets its cruise speed (PX4 otherwise flies 5 m/s). It stops at
+  each corner of the grid (a conservative assumption, until the simulator shows its real
+  corner speed). Home, it descends along the return leg to a low waypoint 10 m over the pad,
+  then lands vertically.
+
+Every waypoint's acceptance radius is left to the vehicle (0 in the file). The **approach
+direction is a recommendation to the RPIC**, not part of the flight plan. The pilot can take
+manual control of the landing, as with any QGC plan.
 
 > **The engine does not write the S3's own files.** BlackSwift's flight management system
 > flies the S3 from three XML files (takeoff, mission and landing). That writer was left
@@ -75,9 +87,9 @@ with any QGC plan.
 A sixth artifact — a **PDF pilot-notes document** carrying the wind/crab/return numbers — is
 planned, so that reporting stays out of the machine-readable outputs. Its
 first job is that landing recommendation, and **the engine already computes the input**:
-every plan carries the bearing it departs on (**176.3°** from Terrace Point) and the one it
-arrives home on (**343.3°**). The notes compare the arrival against the into-wind heading
-and state the component the pilot will actually meet — a wind from about **163.3°** is a
+every plan carries the bearing it departs on (**176.1°** from Terrace Point) and the one it
+arrives home on (**343.2°** for the S3). The notes compare the arrival against the into-wind heading
+and state the component the pilot will actually meet — a wind from about **163.2°** is a
 pure tailwind on that approach, which is the case worth warning about as the aircraft
 slows to transition. The notes will also carry the **final-frame note** the terminal
 summary prints today: disregard the last photograph of each science line (see below). An
@@ -150,8 +162,8 @@ source .venv/bin/activate          # macOS / Linux  (Windows: .venv\Scripts\Acti
 python flight_plan_maker.py --aircraft blackswift_s3
 ```
 
-The aircraft is required (Step F-1); until F-2 adds aircraft profile files the only
-built-in is `blackswift_s3`. That single command runs the whole engine and writes a
+The aircraft is required (Step F-1): a built-in's name, or a path to your own aircraft
+profile file (Step F-2; see "Your own aircraft" below). That single command runs the whole engine and writes a
 timestamped `.kml`, `.png`, QGroundControl `.plan`, `.settings.json` and DJI `.kmz`, all
 under one stamp, then prints a summary, e.g.:
 
@@ -169,6 +181,7 @@ Settings (* = default):
   centre          "m1" *
   design_wind_ms  9.0 *
 Mission : V2 Plan
+Aircraft: BlackSwift S3 (TiltRotor VTOL, MAVLink 21)
 When    : 2026-01-01 10:00 America/Los_Angeles  (2026-01-01 18:00 UTC)
 Lines   : 9  |  Glint Score: 0.0
 Total Flight Duration: 74.3 min
@@ -176,24 +189,26 @@ Transit Flight: 40.79 min, 45218.88 meters
 Grid Flight: 33.53 min, 42241.59 meters
 Phases: climb 2.90 min | descent overrun 0.00 min | hand-offs 2.00 min (all inside Transit Flight's time)
 Margin: 15.7 min
-Departure Bearing: 176.08 deg | Approach Bearing: 343.28 deg
-Climb Orbit: 500 m radius around 36.94301, -122.06492, from its 10 m transition above home to 609.6 m
+Departure Bearing: 176.08 deg | Approach Bearing: 343.24 deg
+Climb Orbit: 500 m radius around 36.94121, -122.06477, from its 10 m transition above home to 609.6 m
 Design Wind: 9.0 m/s at flight altitude (planning input) | Collection Inset: 601.92 m
 Line 1 Lead-in: 110.26 m, for a 118.96 deg turn in from the transit
 Forecast Wind: none for this date and time (reported only, never applied)
-KML -> ./CALYPSO_OUTPUT/V2 Plan_20261209-193634.kml
-PNG -> ./CALYPSO_OUTPUT/V2 Plan_20261209-193634.png
-PLAN -> ./CALYPSO_OUTPUT/V2 Plan_20261209-193634.plan
-SETTINGS -> ./CALYPSO_OUTPUT/V2 Plan_20261209-193634.settings.json
-KMZ -> ./CALYPSO_OUTPUT/V2 Plan_20261209-193634.kmz
+KML -> ./CALYPSO_OUTPUT/V2 Plan_20261210-132731.kml
+PNG -> ./CALYPSO_OUTPUT/V2 Plan_20261210-132731.png
+PLAN -> ./CALYPSO_OUTPUT/V2 Plan_20261210-132731.plan
+SETTINGS -> ./CALYPSO_OUTPUT/V2 Plan_20261210-132731.settings.json
+KMZ -> ./CALYPSO_OUTPUT/V2 Plan_20261210-132731.kmz
 RPIC NOTE: No live NWS forecast was available for this date and time: it is in the past, more than 7 days out, or NWS could not be reached. The plan holds clear-sky, calm defaults, and the wind has not been checked against the aircraft's wind rating. Re-run the plan within 7 days of the flight.
-RPIC NOTE: The aircraft orbits at the climb point after takeoff, and again after the last waypoint, until you move it on. The plan budgets 1 min for each hand-off.
+RPIC NOTE: The aircraft holds 2 times in this flight until you move it on (the S3 holds at the climb point after takeoff, and after the last waypoint). The plan budgets 1 min for each hand-off.
 RPIC NOTE: Disregard the last photograph of each science line. The camera fires one final frame where triggering stops, at the end of the line as the aircraft heads into the turn, and that frame's glint and attitude have not been verified.
 ```
 
 > ⚠️ **Read every `RPIC NOTE`.** They report and never change the plan. The engine adds
 > one when it applies, most urgent first:
 >
+> - **A PROVISIONAL aircraft profile,** first: its numbers are stand-ins, not your
+>   airframe's (the built-in PX4 VTOL and hexacopter).
 > - **A wind above the aircraft's wind rating** (15 m/s for the S3): the design wind you
 >   set, or the forecast's sustained wind or gust at 10 m. The forecast is compared as NWS
 >   gives it, not scaled to flight altitude, so the note also reminds you that the morning
@@ -205,10 +220,13 @@ RPIC NOTE: Disregard the last photograph of each science line. The camera fires 
 >   ahead. A wind that was filled with a default is never compared with the rating, and
 >   the note says it went unchecked.
 > - **A turn onto the first line wider than 120°.** The straight before line 1 is sized
->   for 120° at most, so the first photographs of that line may be taken banked.
+>   for 120° at most, so the first photographs of that line may be taken banked. (Not for
+>   a multirotor, which stops at the corner.)
 > - **A re-run on a different engine version** (see `--mission` below).
-> - **The operator hand-offs:** the aircraft orbits after its climb and after the last
->   waypoint until you move it on.
+> - **`TRIG_MODE=4`** on a PX4 vehicle: its camera items trigger by distance, which PX4
+>   does only in that mode, and the `.plan` can't set it.
+> - **The operator hand-offs,** when the aircraft's profile has any (the S3's two: it
+>   orbits after its climb and after the last waypoint until you move it on).
 > - **The last photograph of each science line,** on every run, until that frame is
 >   characterized. Every line ends with one extra photograph where triggering stops,
 >   because that is how QGroundControl writes a camera-stop item. Nobody has yet checked
@@ -231,11 +249,13 @@ RPIC NOTE: Disregard the last photograph of each science line. The camera fires 
 > 2026-09-17, and climb, descent and the operator hand-offs since 2026-10-27. They used to
 > measure the grid alone, which made a 106-minute flight look like it had 11 minutes to
 > spare on a 90-minute battery. The engine now reserves the round trip to the grid centre,
-> the 2.9 min climb orbit and two 1 min operator hand-offs *before* deciding how many flight
+> the climb (the S3's 2.9 min orbit, or a multirotor's vertical climb) and any operator
+> hand-offs its profile has (the S3's two, 1 min each; none for the PX4 profiles) *before* deciding how many flight
 > lines fit. The descent is flown along the approach, so it costs extra time only when the
 > approach is too short to hold it. The `Phases` line shows each of them, and
-> `Transit Flight`'s time includes them. `Climb Orbit` is where the aircraft climbs, on the
-> departure bearing and clear of the pad. The rates are provisional (see the warning box
+> `Transit Flight`'s time includes them. `Climb Orbit` is where a VTOL climbs, on the
+> departure bearing and clear of the pad; for a multirotor it reads "none: it climbs
+> vertically over the pad". The rates are provisional (see the warning box
 > below).
 
 ### Settings
@@ -251,7 +271,7 @@ name: the flag is `--` plus the key with `_` turned to `-`. `python flight_plan_
 | `date` / `--date` | `2026-01-01` | The local date of takeoff, exactly `YYYY-MM-DD`. |
 | `time` / `--time` | `10:00` | The local time of takeoff, exactly `HH:MM` on a 24 h clock, with no offset. |
 | `timezone` / `--timezone` | `America/Los_Angeles` | The IANA zone `date` and `time` are given in. A time that a daylight-saving change skips or repeats is refused; use `UTC` then. |
-| `aircraft` / `--aircraft` | required | A built-in aircraft (`blackswift_s3`); profile files arrive in F-2. |
+| `aircraft` / `--aircraft` | required | A built-in aircraft (`blackswift_s3`, `px4_vtol_provisional`, `px4_hexacopter_provisional`), or a path to your own aircraft profile file. |
 | `sites` / `--sites` | none | Your own site files, `{"sites": [{"name", "label", "lat", "lon", "elevation_m"}]}`, whose names can then be used as places. |
 | `launch` / `--launch` | `terrace_point` | Where the aircraft takes off: a site name, or `lat,lon,elevation_m`. Write a place that starts with a minus sign as `--launch=-33.86,151.21,0`. |
 | `land` / `--land` | the launch | Where it lands: a site name, or `lat,lon,elevation_m`. |
@@ -281,11 +301,53 @@ the engine version. `--mission` with that file makes the same plan again. If the
 aircraft's profile has changed since, it is refused; a different engine version adds a
 pilot note.
 
+**Your own aircraft** (Step F-2). An aircraft profile is one JSON object in a file you keep
+wherever you like; pass its path to `--aircraft` (a relative path is taken from the working
+directory). The built-ins in `profiles/aircraft/` use the same format, so copy one to start.
+The keys a profile takes depend on its MAVLink `vehicle_type`: every profile takes the
+common ones below; a VTOL (21, 22) and a fixed wing (1) add `turn_radius_m`,
+`turn_penalty_s`, `stall_speed_ms` and `climb_orbit_radius_m`, and a VTOL also
+`hover_speed_ms`, `transition_height_agl_m` and `takeoff_transition_distance_m`; a
+multirotor (2, 13, 14, 43) adds `hover_speed_ms` and `horizontal_acceleration_ms2`. An
+unknown key, a missing one or a bad value is refused, every problem at once. For example:
+
+```json
+{
+    "name": "Our hexacopter",
+    "notes": "PX4 defaults where we haven't measured our own.",
+    "vehicle_type": 13,
+    "firmware_type": 12,
+    "endurance_min": 30,
+    "cruise_speed_ms": 10,
+    "wind_rating_ms": 10,
+    "climb_rate_ms": 3,
+    "descent_rate_ms": 1.5,
+    "hover_speed_ms": 10,
+    "horizontal_acceleration_ms2": 3,
+    "operator_handoffs": 0,
+    "payload": {
+        "sensor_name": "FLIR Boson",
+        "cross_track_fov_deg": 48,
+        "along_track_fov_deg": 36.8,
+        "mounting": "along_track",
+        "off_nadir_deg": 30
+    }
+}
+```
+
+`provisional` (true or false), `notes` and `waypoint_lookahead_s` are optional. The resolved
+settings record a profile only by its reference, name and fingerprint, so its numbers never
+leave your machine. The built-in PX4 profiles are marked `"provisional": true`: stand-ins
+until the test airframes' numbers arrive.
+
 ```bash
 python flight_plan_maker.py --aircraft blackswift_s3 --name my_mission --out-dir ./outputs
 python flight_plan_maker.py --aircraft blackswift_s3 --date 2026-07-15 --time 14:30    # afternoon sun
 python flight_plan_maker.py --aircraft blackswift_s3 --design-wind-ms 12               # 12 m/s at altitude
 python flight_plan_maker.py --aircraft blackswift_s3 --launch 36.768,-122.02,2 --land terrace_point   # a boat launch, landing ashore
+python flight_plan_maker.py --aircraft px4_vtol_provisional                             # the PX4 VTOL from Terrace Point
+python flight_plan_maker.py --aircraft px4_hexacopter_provisional --launch 36.768,-122.02,2   # the hexacopter, from a boat
+python flight_plan_maker.py --aircraft ./my_aircraft.json --launch 36.768,-122.02,2      # your own profile (the example hexacopter needs a boat)
 python flight_plan_maker.py --mission my_mission.json --json                            # a mission file, JSON out
 python flight_plan_maker.py --list-settings                                             # every setting
 ```
@@ -313,7 +375,7 @@ flight-plan/
 ├── pyrightconfig.json       # editor: resolves the flat src/ imports (Pylance/Pyright)
 ├── README.md
 ├── src/
-│   ├── constants.py         # engine constants (aircraft, M1, sensor, date/time defaults, weather)
+│   ├── constants.py         # engine constants (M1, overlaps, date/time defaults, weather, QGC)
 │   ├── objects.py           # Aircraft, Vehicle, Sensor, Weather, CurrentSunState, Waypoint,
 │   │                        #   MissionRequest, CandidatePlan, Site, Reason, PlanRefused
 │   ├── settings.py          # every setting defined once: flags, mission files, checks
@@ -326,18 +388,22 @@ flight-plan/
 │   ├── outputs.py           # KML, PNG, QGC .plan, resolved-settings and DJI KMZ writers
 │   └── validator.py         # docstring only, NO CODE — its docstring describes the
 │                            #   CANCELLED RTH gate; read it as history (see CLAUDE.md, Step E)
-├── profiles/sites.json      # the built-in sites: Terrace Point and M1
-└── tests/                   # tiered pytest harness (test_0_* … test_7_*, ten files)
+├── profiles/
+│   ├── sites.json           # the built-in sites: Terrace Point and M1
+│   └── aircraft/            # the built-in aircraft: blackswift_s3.json, and the PROVISIONAL
+│                            #   px4_vtol_provisional.json and px4_hexacopter_provisional.json
+└── tests/                   # tiered pytest harness (test_0_* … test_7_*, eleven files)
 ```
 
 ---
 
 ## Running the tests
 
-The suite is a **tiered gate** (ten files, 189 tests): primitives and the refusal contract
-(`test_0`); date/time + sun, the settings, and the sites and aircraft profiles
-(`test_1_*`); derived math incl. the wind triangle (`test_2`); the weather leaf (`test_3`);
-grid, classification and rendering indicators (`test_4`–`test_6`); and the entry point
+The suite is a **tiered gate** (eleven files, 249 tests): primitives and the refusal
+contract (`test_0`); date/time + sun, the settings, and the sites and aircraft profiles
+(`test_1_*`); derived math incl. the wind triangle and the multirotor's corners (`test_2`);
+the weather leaf (`test_3`); grid, classification, each aircraft class's phases
+(`test_5_phases`) and rendering indicators (`test_4`–`test_6`); and the entry point
 (`test_7`). `pytest.ini` sets `-x` (fail-fast), so a run stops at
 the first broken tier — fix the lowest red tier, re-run, climb.
 
@@ -379,13 +445,20 @@ from your own file, or coordinates); a plan the aircraft can't fly is refused wi
 reasons; `--json` serves scripts and agents; and every run writes its resolved settings,
 which re-make the plan.
 
-**Remaining work, in execution order:** the rest of **F** (aircraft profiles and
-PX4-correct plans, the remaining settings, the grid model, the sun at mid-grid, and the
-legality checks), which took in **G** (aircraft configurability) and **E**'s legality
-checks; then **C-2**, wind/boresight reporting (half built, re-scoped from a safety gate to
-report-only); and **D**, sun/cloud-quality ranking. New organizational requirements
-(permission-only airspace on every figure, a 0.25 nmi standoff from land, and a geofence)
-are recorded and not yet designed.
+**Step F-2, aircraft profiles and PX4-correct plans, is built (2026-12-10).** Aircraft
+are JSON profiles (three built in, two of them provisional PX4 stand-ins, or your own by
+path), and each class flies its own phases in the `.plan`: a VTOL's takeoff point, climb
+orbit, top of descent and low waypoint, and a multirotor's vertical climb, speed item and
+vertical landing. Nothing has been flown, and the QGC round trips on the two test
+aircraft are still to do.
+
+**Remaining work, in execution order:** the **maps** step for the organization's new
+requirements (permission-only airspace on every figure, a 0.25 nmi standoff from land and
+a geofence: designed on 2026-12-09 and 2026-12-10, not built); the rest of **F** (the
+remaining settings, the grid model, the sun at mid-grid, and the legality checks), which
+took in **G** (aircraft configurability, built in F-2) and **E**'s legality checks; then
+**C-2**, wind/boresight reporting (half built, re-scoped from a safety gate to
+report-only); and **D**, sun/cloud-quality ranking.
 
 > ### ⚠️ A generated plan is a planning sketch, not a flyable mission
 >
@@ -398,7 +471,8 @@ are recorded and not yet designed.
 > `src/validator.py` holds a docstring and no code, and that docstring describes the
 > **cancelled** return-to-home gate: the engine never gates on wind.
 >
-> **2. No output has ever been flown.**
+> **2. No output has ever been flown.** The PX4 plans follow PX4's source as read on
+> 2026-11-06, and their QGC round trips are still to do.
 >
 > **3. The camera-rollout fix is built, but its constants are provisional** (2026-10-18).
 > Each line now leaves a straight stretch after its turn, sized from the design wind, so
@@ -412,9 +486,13 @@ are recorded and not yet designed.
 > taken while the aircraft is still banked, so set `--design-wind-ms` for the day.
 >
 > **4. Climb, descent and hand-offs use provisional rates** (2026-10-27). They are now
-> budgeted, but the climb and descent rates are the retired S2's, and BlackSwift can't share
-> the S3's. Every aircraft is charged the climb orbit and the hand-offs, which over-counts
-> one that climbs on its way out.
+> budgeted, but the S3's climb and descent rates are the retired S2's, and BlackSwift can't
+> share the S3's. Since F-2 each class is charged its own phases (a multirotor climbs
+> straight up), and only a profile with hand-offs is charged them.
+>
+> **5. The built-in PX4 VTOL and hexacopter are PROVISIONAL** (2026-12-10): the S2's
+> PX4-flown numbers and PX4's defaults, until the test airframes' real numbers arrive. The
+> hexacopter's corners are assumed to be full stops until the simulator shows otherwise.
 >
 > #### ✅ Fixed on 2026-10-18
 >
@@ -443,11 +521,11 @@ are recorded and not yet designed.
 
 Still assumed (V2 work in progress):
 
-- A fixed aircraft — the **BlackSwift S3, a tilt-rotor VTOL** (90 min, 21 m/s cruise) —
-  never hand-launched. BlackSwift retired the S2 on 2026-10-13. Making the aircraft
-  user-configurable, and adding rotorcraft support for partner vehicles (PX4 + QGC), is
-  step **G**. The S3's turn radius (77.6 m) is derived, and its climb and descent rates are
-  the S2's until better numbers exist.
+- The aircraft is a **profile** (Step F-2): the **BlackSwift S3, a tilt-rotor VTOL** (90 min,
+  21 m/s cruise) anchors the tests, and the PX4 VTOL and hexacopter are provisional
+  stand-ins until your own profiles replace them. Nothing is ever hand-launched. BlackSwift
+  retired the S2 on 2026-10-13. The S3's turn radius (77.6 m) is derived, and its climb and
+  descent rates are the S2's until better numbers exist.
 - **Legal** to fly (no airspace / Part 107 checks yet — step **E**). ⚠️ The default
   altitude is **2000 ft**, five times the Part 107 ceiling of 400 ft. COA authorization is
   in progress with partner organizations and may permit **higher**, so the engine should

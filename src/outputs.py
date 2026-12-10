@@ -580,18 +580,28 @@ def _plan_items(plan: CandidatePlan):
       1. ALL ITEMS CONTAIN AT LEAST: {Keyword, Alt_Frame_Ref, Source_Action}
       2. POSITIONAL ITEMS ALSO CONTAIN: {Latitude, Longitude, Altitude_m}
       3. CAMERA ITEMS CONTAIN {Trigger_Distance_m} INSTEAD
+      4. THE LOITER ITEM ALSO CONTAINS {Radius_m}; THE SPEED ITEM CONTAINS {Speed_ms} (F-2)
 
     **NOTE** MAVLink does not require position info for camera commands.
+
+    Since F-2 the waypoints carry each class's phases, and each becomes its item: the climb
+    orbit a loiter-to-altitude item, and the top of descent and the low waypoint plain nav
+    items. A multirotor's takeoff adds a speed item, because PX4 otherwise flies its
+    MPC_XY_CRUISE default rather than the cruise speed the plan was costed at.
     """
 
     planned_items = []
+    aircraft = plan.aircraft
 
     for wp in plan.waypoints:
 
         if wp.action == CONST.WAYPOINT_ACTION_LAUNCH:
             # A VTOL climbs vertically to its takeoff altitude and transitions there, so its
-            # takeoff altitude is the transition height the plan carries.
-            if plan.transition_height_agl_m is None:
+            # takeoff altitude is the transition height the plan carries. A multirotor climbs
+            # straight up to the mission altitude, above home (F-2); a fixed wing climbs out.
+            if aircraft.is_multirotor:
+                takeoff_altitude_m = plan.mission_request.altitude - plan.mission_request.launch_site.elevation_m
+            elif plan.transition_height_agl_m is None:
                 takeoff_altitude_m = CONST.TAKEOFF_REL_m
             else:
                 takeoff_altitude_m = plan.transition_height_agl_m
@@ -599,6 +609,13 @@ def _plan_items(plan: CandidatePlan):
             items = [{"Keyword": "takeoff", "Alt_Frame_Ref": "RELATIVE",
                       "Latitude": wp.latitude, "Longitude": wp.longitude,
                       "Altitude_m": takeoff_altitude_m}]
+
+            if aircraft.is_multirotor:
+                items.append({"Keyword": "speed", "Alt_Frame_Ref": "MISSION",
+                              "Speed_ms": aircraft.vehicle_cruise_speed})
+
+        elif wp.action == CONST.WAYPOINT_ACTION_CLIMB_ORBIT:
+            items = [{**_nav(wp), "Keyword": "loiter_to_alt", "Radius_m": plan.climb_orbit_radius_m}]
 
         elif wp.action == CONST.WAYPOINT_ACTION_LAND:
             items = [{"Keyword": "land", "Alt_Frame_Ref": "RELATIVE",
@@ -656,6 +673,14 @@ def _qgc_params(item, is_vtol):
         return [item["Trigger_Distance_m"], CONST.CAM_SHUTTER_INTEGRATION_millis, CONST.CAM_TRIGGER_ONCE_IMMEDIATELY, CONST.TARGET_CAM_ID,
                 0, 0, 0]
 
+    if keyword == "loiter_to_alt":
+        return [CONST.LOITER_HEADING_REQUIRED, item["Radius_m"], 0, CONST.LOITER_EXIT_TANGENT,
+                item["Latitude"], item["Longitude"], item["Altitude_m"]]
+
+    if keyword == "speed":
+        return [CONST.SPEED_TYPE_GROUND, item["Speed_ms"], CONST.SPEED_THROTTLE_NO_CHANGE, 0,
+                0, 0, 0]
+
     if keyword == "nav":
         return [CONST.HOLD_TIME_s, CONST.ACCEPTANCE_RADIUS_m, CONST.PASS_RADIUS_m, CONST.WP_YAW_deg,
                 item["Latitude"], item["Longitude"], item["Altitude_m"]]
@@ -684,7 +709,11 @@ _QGC_COMMAND = {
 
     "cam_on": (CONST._QGC_CMD_DO_SET_CAM_TRIGGER_DIST, CONST._QGC_CMD_DO_SET_CAM_TRIGGER_DIST),
 
-    "cam_off": (CONST._QGC_CMD_DO_SET_CAM_TRIGGER_DIST, CONST._QGC_CMD_DO_SET_CAM_TRIGGER_DIST)
+    "cam_off": (CONST._QGC_CMD_DO_SET_CAM_TRIGGER_DIST, CONST._QGC_CMD_DO_SET_CAM_TRIGGER_DIST),
+
+    "loiter_to_alt": (CONST._QGC_CMD_NAV_LOITER_TO_ALT, CONST._QGC_CMD_NAV_LOITER_TO_ALT),
+
+    "speed": (CONST._QGC_CMD_DO_CHANGE_SPEED, CONST._QGC_CMD_DO_CHANGE_SPEED)
 
 }
 
@@ -743,7 +772,7 @@ def _qgc_home(plan: CandidatePlan):
     The plan's home position: its own launch site's latitude, longitude and elevation above
     sea level (F-1, WP-7). Home is wherever THIS plan launches -- never a fixed site, so a
     boat launch gets its own home and its own deck height. It comes from the launch site,
-    not the takeoff item, which F-2 moves 300 m out for a VTOL.
+    not the takeoff item, which a VTOL's sits its transition distance out (F-2).
     """
 
     launch_site = plan.mission_request.launch_site
@@ -902,14 +931,17 @@ def _wpml_placemarks(plan):
 
         keyword = item["Keyword"]
 
-        if keyword in ("cam_on", "cam_off"):
+        if keyword in ("cam_on", "cam_off", "speed"):
             if keyword == "cam_on":
                 if not placemarks:
                     raise ValueError("A camera item arrived before any positional item.")
                 placemarks[-1]["photos"] += 1
+            # A speed item writes nothing either: every placemark already flies the plan's
+            # cruise speed (_wpml_placemark).
             continue
 
-        if keyword not in ("takeoff", "nav", "land"):
+        # The climb orbit's loiter is a waypoint to WPML, which has no loiter-to-altitude.
+        if keyword not in ("takeoff", "nav", "loiter_to_alt", "land"):
             raise ValueError(f"Invalid Keyword detected: {keyword}.")
 
         placemarks.append({

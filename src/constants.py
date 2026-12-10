@@ -101,18 +101,11 @@ V1_EMERGENCY_RESERVE_FRACTION = (
 **NOTE** RETIRED AS OF CFE V2C-2!!!! SEE RTH_SEED_RESERVE_FRACTION
 """
 
-# FOV values are AIRFRAME-RELATIVE, not camera-relative: "cross-track" means across the
-# ground track regardless of how the camera body is bolted on. Which airframe axis is
-# TILTED is recorded by V2_SENSOR_MOUNTING below and decides which formula geo.py uses
-# for each axis -- see the MOUNTING NOTE at the top of geo.py before changing either.
-# PROVISIONAL: these are still the Grey Paper payload numbers. The SST camera is now a
-# FLIR Boson (Teledyne), unconfirmed; its lens FOV will change both values.
-
-V1_DEFAULT_SENSOR_CROSS_TRACK_FOV_deg = 48  # Units = degrees. Across the ground track.
-
-V1_DEFAULT_SENSOR_ALONG_TRACK_FOV_DEG = 36.8  # Units = degrees. Along the ground track (the TILTED axis).
-
-V1_DEFAULT_SENSOR_OFF_NADIR_deg = 30  # Units = degrees. Camera pitched forward under the nose.
+# The payload's FOVs, off-nadir angle, mounting and name live in each aircraft's profile
+# since F-2 (profiles/aircraft/*.json): the Calypso SST camera's are 48 and 36.8 deg, 30 deg
+# off-nadir, along-track, still the Grey Paper numbers. FOV values are AIRFRAME-RELATIVE,
+# and the mounting decides which formula geo.py uses for each axis -- see the MOUNTING
+# NOTE at the top of geo.py. The overlaps below stay here until F-3 makes them settings.
 
 V1_DEFAULT_CROSSTRACK_OVERLAP_PCT = 50  # Units = %. Side-lap between adjacent science swaths.
 # 50% also buys margin against crab-induced strip shear: at the 15 deg tolerance the
@@ -124,49 +117,18 @@ V2_DEFAULT_ALONGTRACK_OVERLAP_PCT = 50  # Units = %. Forward-lap between consecu
 '''
 
 '''
-BLACKSWIFT S3 CONSTANTS (Step K-1, 10/27/2026):
-The S3, a tri-motor VTOL, is the default and only non-copter aircraft; planner builds it
-(Step K-3). It replaced the BlackSwift S2, which is end of life (BlackSwift, 10/13/2026).
-The given figures are the user's and BlackSwift's (10/18/2026). The derived ones are worked
-in their comments. The PROVISIONAL ones are the S2's: BlackSwift can't share the S3's
-limits, and has declined to share its JSBSim model. The S3 transitions at TRANSITION_REL_m,
-the height every VTOL uses (10/27/2026).
+AIRCRAFT (Step F-2, 12/10/2026):
+Every aircraft is a JSON profile since F-2. The built-ins are profiles/aircraft/*.json --
+the BlackSwift S3 (the regression anchor), and the PROVISIONAL PX4 VTOL and hexacopter --
+and a user's own profile is a file at a path they give. The S3's numbers, and the
+provenance of each, moved from this file into blackswift_s3.json's notes. profiles.py loads
+and checks them.
 ========================================================================================
 '''
 
-BLACKSWIFT_S3_ENDURANCE_min = 90  # Units = minutes. Given.
-
-BLACKSWIFT_S3_WIND_RATING_ms = 15  # Units = m/s. Given, the same as the S2's.
-
-BLACKSWIFT_S3_CLIMB_RATE_ms = 3.35  # Units = m/s. PROVISIONAL: the S2's rate.
-
-BLACKSWIFT_S3_DESCENT_RATE_ms = 1.80  # Units = m/s. PROVISIONAL: the S2's rate.
-
-# The S2's 57 m at 18 m/s is a 30.1 deg bank. The same bank at 21 m/s gives
-# V^2 / (g * tan(bank)) = 77.6 m. To be confirmed with BlackSwift.
-BLACKSWIFT_S3_TURN_RADIUS_m = 77.6  # Units = m. Derived.
-
-# A fly-by turn's arc is shorter than the corner the route already counts, by
-# (2 - pi/2) * R per 90 deg turn, so the turns cost no extra time.
-BLACKSWIFT_S3_TURN_PENALTY_s = 0  # Units = seconds. Derived.
-
-BLACKSWIFT_S3_MIN_GROUND_SPEED_ms = 12  # Units = m/s. Given: the stall speed, the same as the S2's.
-
-BLACKSWIFT_S3_CRUISE_SPEED_ms = 21  # Units = m/s. Given.
-
-# The S3 was not designed to travel laterally in hover and almost never does, and no plan
-# the engine writes asks it to.
-BLACKSWIFT_S3_MAX_HOVER_SPEED_ms = 1  # Units = m/s. Set by the user, 10/27/2026.
-
-BLACKSWIFT_S3_VEHICLE_TYPE = 21  # MAVLink MAV_TYPE_VTOL_TILTROTOR, the kind of VTOL the S3 is.
-
-BLACKSWIFT_S3_FIRMWARE_TYPE = 0  # MAVLink MAV_AUTOPILOT_GENERIC. The S3's firmware is not PX4.
-
-# A constant of BlackSwift's flight management system, not of the S3. It captures a
-# waypoint 2 * cruise * lookahead before reaching it, 126 m at 21 m/s, so the unit is
-# seconds. aircraft_math derives the distance from the vehicle's own cruise speed; it is
-# never stored.
-BLACKSWIFT_FMS_LOOKAHEAD_s = 3.0  # Units = s. Given by BlackSwift.
+# MAVLink MAV_AUTOPILOT_PX4. A PX4 vehicle needs TRIG_MODE=4 set for the plan's distance
+# triggering, and a pilot note says so (F-2).
+PX4_FIRMWARE_TYPE = 12
 
 '''
 ========================================================================================
@@ -209,22 +171,23 @@ DEFAULT_DESIGN_WIND_ALOFT_ms = 9  # Units = m/s, at flight altitude, NOT at 10 m
 
 '''
 CLIMB ORBIT AND HAND-OFF CONSTANTS (Step K-1, 10/27/2026):
-For any vehicle that climbs in an orbit to a takeoff waypoint, as the S3 does. They
-describe the site and the operation, not BlackSwift. F-1's config overrides them, and
-Step E checks what's legal at each site. planner reads them (Step K-4).
+For any vehicle that climbs in an orbit to a takeoff waypoint, as a VTOL or fixed wing does.
+The orbit's radius is the aircraft profile's since F-2 (the S3's 500 m); these describe the
+site and the operation. planner reads them (Step K-4).
 ========================================================================================
 '''
 
-# BlackSwift recommends 300-500 m, or as large as is legal. Decided 10/18/2026.
-CLIMB_ORBIT_RADIUS_m = 500  # Units = m.
-
-# Keeps the whole climbing orbit off the pad: the orbit's centre sits one radius plus
-# this clearance out along the departure bearing.
+# Keeps the whole climbing orbit off the pad: the orbit's centre sits at least one radius
+# plus this clearance out along the departure bearing. Since F-2 a VTOL's centre sits one
+# radius past its takeoff transition point when that is further out (the user, Q4).
 CLIMB_ORBIT_PAD_CLEARANCE_m = 100  # Units = m.
 
 # The S3 orbits after the takeoff file and after the last mission waypoint until the
-# operator moves it on. Each of those two hand-offs is budgeted this much.
+# operator moves it on. Each hand-off a profile has is budgeted this much.
 OPERATOR_HANDOFF_RESERVE_min = 1  # Units = minutes, per hand-off.
+
+# The flown path (F-2) draws an orbit as points this many degrees apart around its centre.
+FLOWN_PATH_ORBIT_STEP_deg = 10  # Units = degrees.
 
 '''
 ========================================================================================
@@ -313,6 +276,11 @@ WAYPOINT_ACTION_COLLECT_START = "collect_start"
 WAYPOINT_ACTION_COLLECT_STOP = "collect_stop"
 WAYPOINT_ACTION_LINE_LABEL = "line_label"
 WAYPOINT_ACTION_CLIMB_ORBIT = "climb_orbit"
+# F-2: the homeward phase waypoints. The aircraft leaves cruise altitude at the top of
+# descent, and descends along the approach to the low waypoint, 10 m above the land site,
+# before it lands (the user, Q6).
+WAYPOINT_ACTION_TOP_OF_DESCENT = "top_of_descent"
+WAYPOINT_ACTION_LOW_APPROACH = "low_approach"
 
 '''
 ========================================================================================
@@ -327,8 +295,6 @@ SENSOR MOUNTING CONSTANTS FOR V2:
 
 SENSOR_MOUNT_ALONG_TRACK = "along_track"
 SENSOR_MOUNT_CROSS_TRACK = "cross_track"
-V2_SENSOR_MOUNTING = SENSOR_MOUNT_ALONG_TRACK
-V2_SENSOR_NAME = "FLIR Boson -- PROVISIONAL"
 
 '''
 ========================================================================================
@@ -441,9 +407,26 @@ PILOT_NOTE_WIND_UNCHECKED = (
     " The sustained wind has not been checked against the aircraft's wind rating."
 )
 
+# Since F-2 the hand-offs are a profile's count (2 for the S3, 0 for a PX4 vehicle, whose
+# mission runs straight through), and the note appears only when there are any.
 PILOT_NOTE_HANDOFF = (
-    "The aircraft orbits at the climb point after takeoff, and again after the last "
-    "waypoint, until you move it on. The plan budgets {reserve_min:g} min for each hand-off."
+    "The aircraft holds {count} {times} in this flight until you move it on (the S3 holds at "
+    "the climb point after takeoff, and after the last waypoint). The plan budgets "
+    "{reserve_min:g} min for each hand-off."
+)
+
+# Step F-2 (12/10/2026). A profile marked provisional is a stand-in, not the airframe that
+# will fly. Printed first: every figure in the plan rests on it.
+PILOT_NOTE_PROVISIONAL_AIRCRAFT = (
+    "The aircraft profile, {name}, is PROVISIONAL: its numbers are placeholders, not your "
+    "airframe's. Plan with your aircraft's own profile before you fly."
+)
+
+# Step F-2 (12/10/2026). PX4 triggers the camera by distance only in TRIG_MODE 4, a vehicle
+# parameter the .plan cannot set.
+PILOT_NOTE_TRIG_MODE = (
+    "Set TRIG_MODE=4 (distance) on the vehicle before you upload this plan. Its camera items "
+    "trigger by distance, which PX4 does only in that mode."
 )
 
 # Step F-1 (11/08/2026). When line 1's arrival angle is above STRAT1_MAX_ARRIVAL_deg, the
@@ -589,7 +572,9 @@ _QGC_MAV_FRAME_MISSION = 2
 #For CMD #16: Alt, Long, Lat are filled in by CFE plan generated waypoints
 HOLD_TIME_s = 0
 
-ACCEPTANCE_RADIUS_m = 28.5 #sphere with a diamter of B.S S2 turn radius (Radius of (turn radius/2))
+# 0 = the vehicle's own acceptance radius (PX4's NAV_ACC_RAD), on every nav item: the user's
+# decision (Q23, 11/06/2026), made in F-2. It was 28.5, half the retired S2's turn radius.
+ACCEPTANCE_RADIUS_m = 0
 
 PASS_RADIUS_m = 0
 
@@ -660,6 +645,31 @@ GROUND_AMSL_m = TERRACE_POINT_AMSL_m
 '''
 
 '''
+F-2 (12/10/2026, added with the user's permission): the phase items.
+
+MAV_CMD_NAV_LOITER_TO_ALT (31) is the orbit climb at the climb point: param1 = 1 holds the
+orbit until the aircraft heads for the next waypoint, param2 is the radius (positive =
+clockwise), param4 = 1 leaves the orbit on its tangent. It flies cruise altitude, AMSL.
+
+MAV_CMD_DO_CHANGE_SPEED (178) sets a multirotor's cruise speed after takeoff (PX4 otherwise
+flies MPC_XY_CRUISE): param1 is the speed type (1 = ground speed, as QGC writes it for a
+multirotor), param2 the speed, param3 = -1 leaves the throttle alone.
+========================================================================================
+'''
+
+LOITER_HEADING_REQUIRED = 1
+
+LOITER_EXIT_TANGENT = 1
+
+SPEED_TYPE_GROUND = 1
+
+SPEED_THROTTLE_NO_CHANGE = -1
+
+'''
+========================================================================================
+'''
+
+'''
 **NOTE** MAY BECOME DEPRECATED DEPENDING ON BOSON INTEGRATION
 WITH FCU
 '''
@@ -692,6 +702,10 @@ _QGC_CMD_VTOL_LAND = 85
 _QGC_CMD_VTOL_TAKEOFF = 84
 
 _QGC_CMD_DO_SET_CAM_TRIGGER_DIST = 206
+
+_QGC_CMD_NAV_LOITER_TO_ALT = 31  # F-2, with the user's permission.
+
+_QGC_CMD_DO_CHANGE_SPEED = 178  # F-2, with the user's permission.
 
 _QGC_SIMPLE_ITEM = "SimpleItem"
 

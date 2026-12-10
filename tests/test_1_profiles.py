@@ -13,7 +13,6 @@ import json
 
 import pytest
 
-import constants as CONST
 import objects as OBJ
 import profiles as PR
 import settings as S
@@ -169,26 +168,84 @@ def test_a_place_resolves_to_a_site_or_is_refused():
     assert reason.detail == {"given": "santa_cruz_wharf", "known": ["m1", "terrace_point"]}
 
 
+# ---- Aircraft (F-2): one JSON profile per file, the built-ins and the user's alike ------
+
+_PAYLOAD = {
+    "sensor_name": "test camera", "cross_track_fov_deg": 48, "along_track_fov_deg": 36.8,
+    "mounting": "along_track", "off_nadir_deg": 30,
+}
+
+
+def _vtol_profile(**changes):
+    # A complete, valid VTOL profile with every number distinct, so each value can be traced
+    # to its own field.
+    profile = {
+        "name": "test VTOL", "vehicle_type": 22, "firmware_type": 12, "endurance_min": 61,
+        "cruise_speed_ms": 17, "wind_rating_ms": 13, "climb_rate_ms": 2.5,
+        "descent_rate_ms": 1.25, "turn_radius_m": 44.5, "turn_penalty_s": 4,
+        "stall_speed_ms": 11, "hover_speed_ms": 3, "transition_height_agl_m": 14,
+        "takeoff_transition_distance_m": 250, "climb_orbit_radius_m": 90,
+        "waypoint_lookahead_s": 2.5, "operator_handoffs": 1, "payload": dict(_PAYLOAD),
+    }
+    profile.update(changes)
+    return profile
+
+
+def _hexa_profile(**changes):
+    profile = {
+        "name": "test hexa", "vehicle_type": 13, "firmware_type": 12, "endurance_min": 25,
+        "cruise_speed_ms": 9, "wind_rating_ms": 8, "climb_rate_ms": 2, "descent_rate_ms": 1,
+        "hover_speed_ms": 7, "horizontal_acceleration_ms2": 2.5, "operator_handoffs": 0,
+        "payload": dict(_PAYLOAD),
+    }
+    profile.update(changes)
+    return profile
+
+
+def _write_profile(path, profile):
+    path.write_text(json.dumps(profile, indent=4))
+    return path
+
+
+def _vehicle_numbers(vehicle):
+    return (
+        vehicle.vehicle_type, vehicle.firmware_type, vehicle.vehicle_endurance,
+        vehicle.vehicle_cruise_speed, vehicle.vehicle_wind_rating, vehicle.vehicle_climb_rate,
+        vehicle.vehicle_descent_rate, vehicle.vehicle_turn_radius, vehicle.vehicle_turn_penalty,
+        vehicle.vehicle_stall_speed, vehicle.hover_speed_ms, vehicle.transition_height_agl_m,
+        vehicle.takeoff_transition_distance_m, vehicle.climb_orbit_radius_m,
+        vehicle.waypoint_lookahead_s, vehicle.operator_handoffs, vehicle.horizontal_acceleration_ms2,
+    )
+
+
+def test_the_built_in_aircraft_are_the_three_agreed():
+
+    # The built-ins are files beside src/, whatever the working directory: the S3, the
+    # regression anchor, and the two PROVISIONAL PX4 stand-ins (F-2, Q1).
+    assert sorted(PR.BUILT_IN_AIRCRAFT) == ["blackswift_s3", "px4_hexacopter_provisional", "px4_vtol_provisional"]
+    assert PR.BUILT_IN_AIRCRAFT_DIR.is_dir()
+    assert PR.BUILT_IN_AIRCRAFT_DIR.parent.name == "profiles"
+
+    assert PR.load_aircraft("blackswift_s3").provisional is False
+    assert PR.load_aircraft("px4_vtol_provisional").provisional is True
+    assert PR.load_aircraft("px4_hexacopter_provisional").provisional is True
+
+
 def test_the_built_in_s3_is_the_s3():
 
-    vehicle, record = PR.load_aircraft("blackswift_s3")
+    loaded = PR.load_aircraft("blackswift_s3")
+    vehicle, record = loaded.vehicle, loaded.record
 
-    # Field by field against the S3's constants (Step K), so the regression plans it anchors
-    # are made for the same aircraft.
-    assert vehicle.vehicle_endurance == CONST.BLACKSWIFT_S3_ENDURANCE_min
-    assert vehicle.vehicle_wind_rating == CONST.BLACKSWIFT_S3_WIND_RATING_ms
-    assert vehicle.vehicle_climb_rate == CONST.BLACKSWIFT_S3_CLIMB_RATE_ms
-    assert vehicle.vehicle_descent_rate == CONST.BLACKSWIFT_S3_DESCENT_RATE_ms
-    assert vehicle.vehicle_turn_radius == CONST.BLACKSWIFT_S3_TURN_RADIUS_m
-    assert vehicle.vehicle_turn_penalty == CONST.BLACKSWIFT_S3_TURN_PENALTY_s
-    assert vehicle.vehicle_stall_speed == CONST.BLACKSWIFT_S3_MIN_GROUND_SPEED_ms
-    assert vehicle.vehicle_cruise_speed == CONST.BLACKSWIFT_S3_CRUISE_SPEED_ms
-    assert vehicle.vehicle_type == CONST.BLACKSWIFT_S3_VEHICLE_TYPE
-    assert vehicle.firmware_type == CONST.BLACKSWIFT_S3_FIRMWARE_TYPE
-    assert vehicle.hover_speed_ms == CONST.BLACKSWIFT_S3_MAX_HOVER_SPEED_ms
-    assert vehicle.transition_height_agl_m == CONST.TRANSITION_REL_m
-    assert vehicle.waypoint_lookahead_s == CONST.BLACKSWIFT_FMS_LOOKAHEAD_s
-    assert vehicle.is_VTOL
+    # Field by field against the agreed S3 (Step K; F-2 moved its numbers into its file),
+    # written out here, so the regression plans it anchors are made for the same aircraft.
+    assert _vehicle_numbers(vehicle) == (
+        21, 0, 90, 21, 15, 3.35, 1.8, 77.6, 0, 12, 1, 10, 300, 500, 3, 2, None,
+    )
+    assert vehicle.is_VTOL and not vehicle.is_multirotor
+    assert loaded.payload == {
+        "sensor_name": "FLIR Boson -- PROVISIONAL", "cross_track_fov_deg": 48,
+        "along_track_fov_deg": 36.8, "mounting": "along_track", "off_nadir_deg": 30,
+    }
 
     # The record is what a resolved-settings file keeps: a reference and a hash, no numbers.
     assert record == {
@@ -197,43 +254,224 @@ def test_the_built_in_s3_is_the_s3():
         "sha256": PR.fingerprint(PR.BUILT_IN_AIRCRAFT["blackswift_s3"]),
     }
 
-    # Each load builds its own Vehicle, so no caller can change another's aircraft.
-    assert PR.load_aircraft("blackswift_s3")[0] is not vehicle
+    # Each load builds its own Vehicle and payload, so no caller can change another's.
+    again = PR.load_aircraft("blackswift_s3")
+    assert again.vehicle is not vehicle
+    assert again.payload is not loaded.payload
 
 
-def test_every_profile_value_reaches_its_own_vehicle_field():
+def test_the_provisional_profiles_hold_the_agreed_numbers():
 
-    # In the S3 some values happen to be equal (cruise speed and vehicle type are both 21),
-    # so a profile with every value different shows each one lands in its own field, and
-    # comes from the profile, never a constant.
-    profile = {
-        "name": "distinct", "vehicle_type": 22, "firmware_type": 12, "endurance_min": 61,
-        "wind_rating_ms": 13, "climb_rate_ms": 2.5, "descent_rate_ms": 1.5,
-        "turn_radius_m": 44.0, "turn_penalty_s": 4, "stall_speed_ms": 11,
-        "cruise_speed_ms": 17, "hover_speed_ms": 3, "transition_height_agl_m": 14,
-        "waypoint_lookahead_s": 2.0,
-    }
-    vehicle = PR._vehicle_from_profile(profile)
-    assert (
-        vehicle.vehicle_type, vehicle.firmware_type, vehicle.vehicle_endurance,
-        vehicle.vehicle_wind_rating, vehicle.vehicle_climb_rate, vehicle.vehicle_descent_rate,
-        vehicle.vehicle_turn_radius, vehicle.vehicle_turn_penalty, vehicle.vehicle_stall_speed,
-        vehicle.vehicle_cruise_speed, vehicle.hover_speed_ms, vehicle.transition_height_agl_m,
-        vehicle.waypoint_lookahead_s,
-    ) == (22, 12, 61, 13, 2.5, 1.5, 44.0, 4, 11, 17, 3, 14, 2.0)
+    # The user's Q1 (2026-12-10). The VTOL flies the retired S2's PX4-flown numbers; the
+    # hexacopter PX4's defaults where they exist. Written out, never read back.
+    vtol = PR.load_aircraft("px4_vtol_provisional")
+    assert _vehicle_numbers(vtol.vehicle) == (
+        22, 12, 90, 18, 15, 3.35, 1.8, 57, 10, 12, 5, 10, 300, 80, None, 0, None,
+    )
+    assert vtol.vehicle.is_VTOL
+    assert "PROVISIONAL" in vtol.record["name"]
+
+    hexa = PR.load_aircraft("px4_hexacopter_provisional")
+    # A multirotor has no turn radius, turn penalty or stall: they are 0, never a profile's.
+    assert _vehicle_numbers(hexa.vehicle) == (
+        13, 12, 30, 10, 10, 3, 1.5, 0, 0, 0, 10, None, None, None, None, 0, 3,
+    )
+    assert hexa.vehicle.is_multirotor and not hexa.vehicle.is_VTOL
+    assert "PROVISIONAL" in hexa.record["name"]
+
+    # Both carry the Calypso payload.
+    for loaded in (vtol, hexa):
+        assert (loaded.payload["cross_track_fov_deg"], loaded.payload["along_track_fov_deg"],
+                loaded.payload["mounting"], loaded.payload["off_nadir_deg"]) == (48, 36.8, "along_track", 30)
 
 
-def test_aircraft_refusals():
+def test_every_profile_value_reaches_its_own_vehicle_field(tmp_path):
 
-    # Until F-2 only a built-in name loads. A path is refused as not yet possible, and an
-    # unknown name is refused listing the built-ins; both under the aircraft setting.
-    for ref, phrase in (("profiles/test_vtol.json", "F-2"), ("my_vtol.json", "F-2"),
-                        ("MY_VTOL.JSON", "F-2"), ("C:\\vtol", "F-2"),
-                        ("blackswift_s4", "no built-in aircraft")):
-        (reason,) = _refusal(PR.load_aircraft, ref).reasons
+    # Every value distinct, so each one is shown to land in its own field, from the file.
+    path = _write_profile(tmp_path / "vtol.json", _vtol_profile())
+    assert _vehicle_numbers(PR.load_aircraft(str(path)).vehicle) == (
+        22, 12, 61, 17, 13, 2.5, 1.25, 44.5, 4, 11, 3, 14, 250, 90, 2.5, 1, None,
+    )
+
+    path = _write_profile(tmp_path / "hexa.json", _hexa_profile())
+    assert _vehicle_numbers(PR.load_aircraft(str(path)).vehicle) == (
+        13, 12, 25, 9, 8, 2, 1, 0, 0, 0, 7, None, None, None, None, 0, 2.5,
+    )
+
+    # The optional keys can be left out: no lookahead, not provisional.
+    lean = _vtol_profile()
+    del lean["waypoint_lookahead_s"]
+    loaded = PR.load_aircraft(str(_write_profile(tmp_path / "lean.json", lean)))
+    assert loaded.vehicle.waypoint_lookahead_s is None
+    assert loaded.provisional is False
+
+
+def test_an_aircraft_loads_from_a_path(tmp_path, monkeypatch):
+
+    # A path names the user's own file, taken from the working directory, and the record
+    # keeps it exactly as given, so a re-run from the same folder finds the same file.
+    folder = tmp_path / "mine"
+    folder.mkdir()
+    _write_profile(folder / "hexa.json", _hexa_profile())
+    monkeypatch.chdir(tmp_path)
+
+    loaded = PR.load_aircraft("mine/hexa.json")
+    assert loaded.record == {"ref": "mine/hexa.json", "name": "test hexa", "sha256": PR.fingerprint(_hexa_profile())}
+    assert loaded.payload == _PAYLOAD
+
+    # A file holding exactly a built-in's profile fingerprints as that built-in, whatever
+    # its formatting: the hash is the contents', not the name's.
+    copy = folder / "s3_copy.json"
+    copy.write_text(json.dumps(PR.BUILT_IN_AIRCRAFT["blackswift_s3"]))
+    assert PR.load_aircraft("mine/s3_copy.json").record["sha256"] == PR.load_aircraft("blackswift_s3").record["sha256"]
+
+    # An absolute path works too, from anywhere.
+    monkeypatch.chdir(folder)
+    assert PR.load_aircraft(str(folder / "hexa.json")).record["name"] == "test hexa"
+
+
+def _reasons_for(tmp_path, profile, name="bad.json"):
+    path = _write_profile(tmp_path / name, profile)
+    reasons = _refusal(PR.load_aircraft, str(path)).reasons
+    for reason in reasons:
         assert (reason.rule, reason.setting) == ("invalid_input", "aircraft")
-        assert phrase in reason.message and "blackswift_s3" in reason.message
-        assert reason.detail == {"given": ref, "known": ["blackswift_s3"]}
+        assert reason.detail == {"given": str(path)}
+    return [reason.message for reason in reasons]
+
+
+def _says(messages, *phrases):
+    return any(all(phrase in message for phrase in phrases) for message in messages)
+
+
+def test_every_problem_in_a_profile_is_refused_together(tmp_path):
+
+    # One profile with many problems: each gets its own reason, in one refusal.
+    profile = _vtol_profile(
+        firmware_type=99, endurance_min=0, climb_rate_ms=-2, turn_penalty_s=-1,
+        stall_speed_ms=17, operator_handoffs=1.5, provisional="yes", notes=["fine", 3],
+        surprise=True,
+    )
+    del profile["climb_orbit_radius_m"]
+    profile["payload"] = {**_PAYLOAD, "mounting": "cross_track", "cross_track_fov_deg": 0}
+    del profile["payload"]["sensor_name"]
+
+    messages = _reasons_for(tmp_path, profile)
+    assert _says(messages, "doesn't take", "surprise")
+    assert _says(messages, "missing", "climb_orbit_radius_m")
+    assert _says(messages, "firmware_type", "99")
+    assert _says(messages, "endurance_min", "above 0")
+    assert _says(messages, "climb_rate_ms", "above 0")
+    assert _says(messages, "turn_penalty_s", "0 or more")
+    assert _says(messages, "stall_speed_ms", "below its cruise_speed_ms")
+    assert _says(messages, "operator_handoffs", "1.5")
+    assert _says(messages, "provisional", "true or false")
+    assert _says(messages, "notes")
+    assert _says(messages, "payload", "mounting", "cross_track")
+    assert _says(messages, "payload", "cross_track_fov_deg")
+    assert _says(messages, "payload is missing", "sensor_name")
+    assert len(messages) == 13
+
+
+def test_a_key_from_another_class_is_refused(tmp_path):
+
+    # A hexacopter has no turn radius or orbit: a number that would be silently ignored is
+    # a mistake in the file.
+    messages = _reasons_for(tmp_path, _hexa_profile(turn_radius_m=40, climb_orbit_radius_m=80))
+    assert _says(messages, "multirotor", "doesn't take", "climb_orbit_radius_m", "turn_radius_m")
+
+    # A VTOL has no acceleration, and it needs its hover speed and transition keys.
+    vtol = _vtol_profile(horizontal_acceleration_ms2=3)
+    del vtol["hover_speed_ms"], vtol["takeoff_transition_distance_m"]
+    messages = _reasons_for(tmp_path, vtol)
+    assert _says(messages, "VTOL", "doesn't take", "horizontal_acceleration_ms2")
+    assert _says(messages, "VTOL", "missing", "hover_speed_ms", "takeoff_transition_distance_m")
+
+    # A hexacopter needs its acceleration.
+    hexa = _hexa_profile()
+    del hexa["horizontal_acceleration_ms2"]
+    assert _says(_reasons_for(tmp_path, hexa), "missing", "horizontal_acceleration_ms2")
+
+
+def test_bad_identities_and_values_are_refused(tmp_path):
+
+    # Not a MAVLink type the engine takes, or not a number at all.
+    for bad_type in (99, "13", 13.5, True, None):
+        assert _says(_reasons_for(tmp_path, _hexa_profile(vehicle_type=bad_type)), "vehicle_type")
+    for bad_firmware in (99, "12", None):
+        assert _says(_reasons_for(tmp_path, _hexa_profile(firmware_type=bad_firmware)), "firmware_type")
+
+    # A number must be a finite number, not text or a bool; zero only where zero means
+    # something (a turn penalty, a stall speed, a transition distance).
+    for key, bad in (("cruise_speed_ms", 0), ("wind_rating_ms", "fast"), ("descent_rate_ms", True),
+                     ("hover_speed_ms", 0), ("horizontal_acceleration_ms2", 0)):
+        assert _says(_reasons_for(tmp_path, _hexa_profile(**{key: bad})), key)
+    for key in ("turn_penalty_s", "stall_speed_ms", "takeoff_transition_distance_m"):
+        assert PR.load_aircraft(str(_write_profile(tmp_path / "zero.json", _vtol_profile(**{key: 0}))))
+    for key in ("turn_radius_m", "climb_orbit_radius_m", "transition_height_agl_m", "waypoint_lookahead_s"):
+        assert _says(_reasons_for(tmp_path, _vtol_profile(**{key: 0})), key, "above 0")
+
+    # The hand-offs are a whole count: 2.0 is two, but true and 1.5 aren't counts.
+    assert PR.load_aircraft(str(_write_profile(tmp_path / "two.json", _vtol_profile(operator_handoffs=2.0)))).vehicle.operator_handoffs == 2
+    for bad_count in (True, 1.5, -1):
+        assert _says(_reasons_for(tmp_path, _vtol_profile(operator_handoffs=bad_count)), "operator_handoffs")
+
+    # A stall speed at the cruise speed can't cruise.
+    assert _says(_reasons_for(tmp_path, _vtol_profile(stall_speed_ms=17)), "stall_speed_ms")
+
+    # The payload: an object with exactly its five keys, an along-track mount, FOVs inside
+    # (0, 180) and an off-nadir angle in [0, 90).
+    assert _says(_reasons_for(tmp_path, _hexa_profile(payload="camera")), "payload must be an object")
+    for key, bad in (("along_track_fov_deg", 180), ("off_nadir_deg", 90), ("off_nadir_deg", -1),
+                     ("sensor_name", ""), ("extra", 1)):
+        assert _says(_reasons_for(tmp_path, _hexa_profile(payload={**_PAYLOAD, key: bad})), "payload", key)
+
+    # notes are text or a list of text; a name is text.
+    assert PR.load_aircraft(str(_write_profile(tmp_path / "note.json", _hexa_profile(notes="one line")))).record
+    for bad_notes in (3, ["ok", None]):
+        assert _says(_reasons_for(tmp_path, _hexa_profile(notes=bad_notes)), "notes")
+    assert _says(_reasons_for(tmp_path, _hexa_profile(name="  ")), "needs a name")
+
+    # A file that isn't one object.
+    assert _says(_reasons_for(tmp_path, [_hexa_profile()]), "one JSON object")
+
+
+def test_an_unusable_aircraft_file_is_refused(tmp_path):
+
+    # Each unusable file is one reason, naming the file, under the aircraft setting.
+    missing = tmp_path / "missing.json"
+    not_json = tmp_path / "not.json"
+    not_json.write_text('{"name": ')
+    repeated = tmp_path / "repeated.json"
+    repeated.write_text('{"name": "a", "name": "b"}')
+    not_utf8 = tmp_path / "latin.json"
+    not_utf8.write_bytes(b'{"name": "caf\xe9"}')
+
+    for path, phrase in ((missing, "can't be read"), (not_json, "isn't valid JSON"),
+                         (repeated, "sets name more than once"), (not_utf8, "isn't UTF-8")):
+        (reason,) = _refusal(PR.load_aircraft, str(path)).reasons
+        assert (reason.rule, reason.setting) == ("invalid_input", "aircraft")
+        assert phrase in reason.message and str(path) in reason.message
+        assert reason.detail == {"given": str(path)}
+
+
+def test_an_unknown_aircraft_name_is_refused():
+
+    # A ref with no path in it names a built-in; an unknown one is refused, listing them.
+    (reason,) = _refusal(PR.load_aircraft, "blackswift_s4").reasons
+    assert (reason.rule, reason.setting) == ("invalid_input", "aircraft")
+    assert "no built-in aircraft" in reason.message
+    for name in ("blackswift_s3", "px4_hexacopter_provisional", "px4_vtol_provisional"):
+        assert name in reason.message
+    assert reason.detail == {
+        "given": "blackswift_s4",
+        "known": ["blackswift_s3", "px4_hexacopter_provisional", "px4_vtol_provisional"],
+    }
+
+    # Anything that looks like a path is read as one, and refused as a file when it isn't.
+    for path_like in ("profiles/test_vtol.json", "my_vtol.json", "MY_VTOL.JSON", "C:\\vtol"):
+        (reason,) = _refusal(PR.load_aircraft, path_like).reasons
+        assert "can't be read" in reason.message
+        assert reason.detail == {"given": path_like}
 
 
 def test_the_fingerprint_follows_values_only():
@@ -248,18 +486,29 @@ def test_the_fingerprint_follows_values_only():
     with pytest.raises(ValueError):
         PR.fingerprint({"cruise_speed_ms": float("nan")})
 
-    profile = {"name": "test", "cruise_speed_ms": 21, "vehicle_type": 21}
+    profile = {"name": "test", "cruise_speed_ms": 21, "vehicle_type": 21, "payload": {"off_nadir_deg": 30}}
     original = PR.fingerprint(profile)
 
-    # Reordered keys, or the same JSON reformatted and read back, give the same hash.
-    reordered = {"vehicle_type": 21, "cruise_speed_ms": 21, "name": "test"}
+    # Reordered keys, the same JSON reformatted and read back, or a whole number written as
+    # a float, at any depth, give the same hash (F-2, Q2).
+    reordered = {"payload": {"off_nadir_deg": 30}, "vehicle_type": 21, "cruise_speed_ms": 21, "name": "test"}
     reformatted = json.loads(json.dumps(profile, indent=4))
-    assert PR.fingerprint(reordered) == PR.fingerprint(reformatted) == original
+    as_floats = {**profile, "cruise_speed_ms": 21.0, "vehicle_type": 21.0, "payload": {"off_nadir_deg": 30.0}}
+    assert PR.fingerprint(reordered) == PR.fingerprint(reformatted) == PR.fingerprint(as_floats) == original
+    assert PR.fingerprint(as_floats) == hashlib.sha256(
+        b'{"cruise_speed_ms":21,"name":"test","payload":{"off_nadir_deg":30},"vehicle_type":21}'
+    ).hexdigest()
 
-    # Any changed value, or an added key, changes it.
+    # Any changed value, or an added key, changes it, and a bool is never a number.
     for changed in ({**profile, "cruise_speed_ms": 22}, {**profile, "name": "Test"},
-                    {**profile, "cruise_speed_ms": 21.5}, {**profile, "extra": None}):
+                    {**profile, "cruise_speed_ms": 21.5}, {**profile, "extra": None},
+                    {**profile, "payload": {"off_nadir_deg": 31}}, {**profile, "vehicle_type": True}):
         assert PR.fingerprint(changed) != original
+
+    # The fingerprint never changes the profile it hashes.
+    floats = {"cruise_speed_ms": 21.0}
+    PR.fingerprint(floats)
+    assert isinstance(floats["cruise_speed_ms"], float)
 
 
 def test_settings_names_every_built_in_aircraft():

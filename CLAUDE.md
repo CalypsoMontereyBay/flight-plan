@@ -38,7 +38,10 @@ and aircraft configurability) is under way. Its design was settled with the user
 2026-11-08, and WP-2 (`profiles.py`), WP-3 (the strict date and time), WP-4 (the item 11
 fixes), WP-5 (the gust fix), WP-6 (`plan_mission` and sites on the request), WP-7 (the
 outputs' home, stamp and settings file), WP-8 (the entry point), WP-9 (its tests) and
-WP-10 (the audit) on 2026-12-09. F-2 is next in the slicing.** See
+WP-10 (the audit) on 2026-12-09. **F-2 is COMPLETE as of 2026-12-10 (249 tests):** aircraft
+are JSON profiles (`profiles/aircraft/`: the S3, and a PROVISIONAL PX4 VTOL and hexacopter),
+and every plan flies its class's phases (see
+[F-2, as built](#f-2-as-built-2026-12-10)). Next is the maps step (F-M).** See
 [Operating constraints](#operating-constraints--2026-09-08-supersedes-earlier-scoping) and
 the [V2 roadmap](#v2-roadmap--what-comes-next). **The user's organization added three
 requirements on 2026-12-09:** permission-only airspace shown on every plan's figure, a
@@ -201,7 +204,9 @@ anchors the regression tests, and its operator hand-offs become a profile field.
   the engine already counts.
 - **Placeholders:** climb and descent are the S2's 3.35 and 1.80 m/s, labelled provisional.
   BlackSwift's limits can't be shared.
-- **Max hover speed: 1 m/s** (the user, 2026-10-27, `BLACKSWIFT_S3_MAX_HOVER_SPEED_ms`).
+- **Max hover speed: 1 m/s** (the user, 2026-10-27, `BLACKSWIFT_S3_MAX_HOVER_SPEED_ms`; since
+  F-2 the S3's numbers live in `profiles/aircraft/blackswift_s3.json`, and the constants
+  are retired).
   The S3 isn't designed to travel laterally in hover and almost never does.
 - **MAVLink identity (2026-10-27, the user):** vehicle type 21, tilt-rotor VTOL, the more
   precise term for the kind of VTOL the S3 is; firmware 0, generic, because it isn't PX4.
@@ -246,10 +251,12 @@ launch, landing and climb points are chosen for legality and operational feasibi
 > runs do not describe it.
 >
 > **3. Climb, descent and hand-offs are modelled with provisional rates** (K-4,
-> 2026-10-27). The climb orbit costs 2.9 min and the two hand-offs 2 min. The descent rides
-> the approach and costs nothing from the shore. Both rates are the S2's, which BlackSwift
-> can't replace, and every vehicle is charged the orbit climb and the hand-offs, which
-> over-counts for a vehicle that climbs on its way out.
+> 2026-10-27). For the S3 the climb orbit costs 2.9 min and its two hand-offs 2 min, and the
+> descent rides the approach and costs nothing from the shore. The S3's rates are the S2's,
+> which BlackSwift can't replace. Since F-2 (2026-12-10) the phases follow the vehicle's
+> class and profile: a multirotor climbs and lands vertically, and the hand-offs are the
+> profile's count (none for the PX4 vehicles). The PX4 profiles' own numbers are
+> provisional placeholders (item 5).
 >
 > **4. The camera-rollout fix is built, with provisional constants** (2026-10-18). Every
 > line now leaves a collection inset of 2.5·R_g + 80 m plus the aircraft's early camera
@@ -263,14 +270,23 @@ launch, landing and climb points are chosen for legality and operational feasibi
 > design wind per plan (`--design-wind-ms`, m/s at flight altitude). See the Known defects
 > entry.
 >
-> **5. Today's `.plan` is not ready for a PX4 VTOL or a hexacopter** (read from PX4's
-> source on 2026-11-06; nothing flown). The VTOL takeoff item sits on the pad, so PX4's
-> transition heading is undefined and the mission can abort. VTOL land back-transitions at
-> the last waypoint's altitude, ~594 m up, and hovers down for ~6.6 min the budget doesn't
-> count. A hexacopter flies PX4's 5 m/s default with no speed item, cuts every corner by the
-> 28.5 m acceptance radius, and descends vertically from ~594 m to land. The climb orbit and
-> hand-offs K-4 charges don't exist in a QGC mission. Camera triggering needs `TRIG_MODE=4`
-> set on the vehicle. Step F-2 fixes the plan side.
+> **5. The PX4 `.plan` is built to the design, and nothing has flown it** (F-2,
+> 2026-12-10). F-2 fixed the plan side of what PX4's source showed on 2026-11-06: a VTOL's
+> takeoff item now sits 300 m out toward the climb point, a loiter-to-altitude (31) climbs it
+> in the orbit, and a top of descent and a low waypoint 10 m over the land site bring it
+> down along the approach before VTOL land. A hexacopter climbs straight up, gets a speed
+> item (178) at its cruise, and descends to a low waypoint over the pad. Every nav item's
+> acceptance radius is 0 (the vehicle's own), and the PX4 vehicles are charged no hand-offs.
+> What still stands:
+> - **The PX4 profiles are PROVISIONAL** stand-ins (the S2's PX4-flown numbers, and PX4
+>   defaults), until the test airframes' real numbers arrive. Every plan made with one says
+>   so in its first pilot note.
+> - **`TRIG_MODE=4` is a vehicle parameter** the `.plan` can't set; every PX4 plan's pilot
+>   notes say to set it.
+> - **QGC round trips on both test aircraft are owed** (the user's to run).
+> - **The hexacopter's corners are a full stop**, the conservative assumption, until the
+>   simulator shows PX4's real corner speed (the user's open item, 2026-12-10).
+> - Nothing has been flown, in SITL or for real.
 >
 > ### ✅ FIXED — kept as history, do not re-diagnose
 >
@@ -318,18 +334,23 @@ launch, landing and climb points are chosen for legality and operational feasibi
   `settings.py`'s, one per setting (`--aircraft` is required; `--list-settings` lists them
   all), plus `--mission FILE`, `--json` and `--list-settings`. `main(argv)` returns the exit
   code: 0 written, 1 refused with nothing written, 2 engine error.
-  - It writes the KML, PNG, `.plan` and resolved settings under one stamp.
+  - It writes the KML, PNG, `.plan`, resolved settings and DJI `.kmz` under one stamp.
   - Then it prints the settings (defaults marked), the takeoff time in its zone and in UTC,
     the total, transit and grid duration and distance, the margin, both bearings, the
     design wind with the inset and line 1 lead-in it produced, the forecast wind beside
-    them (reported only), the four output paths, and every pilot note on the plan
+    them (reported only), the five output paths, and every pilot note on the plan
     (`RPIC NOTE:` lines). Since K-6 it also prints the phase times (climb, descent overrun,
-    hand-offs) and the climb orbit.
+    hand-offs) and the climb orbit, and since F-2 an `Aircraft:` line (the profile's name,
+    its MAVLink class, and a PROVISIONAL marker when the name doesn't already say so).
   - With `--json`, standard output is one JSON object instead.
 
   See "WP-8, as built" under Step F.
 - `src/` — engine modules:
-  - `constants.py` — engine constants (aircraft, M1, sensor, date/time defaults + timezone, weather, actions).
+  - `constants.py` — engine constants (M1, overlaps, date/time defaults + timezone, weather,
+    actions, the QGC block). Since F-2 it holds no aircraft or payload numbers: the
+    `BLACKSWIFT_S3_*` block, `CLIMB_ORBIT_RADIUS_m` and the payload's FOV, off-nadir, name and
+    mounting constants retired into the aircraft profiles (the S3's provenance is in
+    `blackswift_s3.json`'s `notes`).
   - `objects.py` — core classes (Aircraft, **Vehicle**, Sensor, Weather, CurrentSunState,
     Waypoint, MissionRequest, CandidatePlan, and since F-1's WP-0 Site, Reason and
     PlanRefused; see [F-1, agreed](#f-1-agreed-2026-11-06)). `Vehicle(Aircraft)` adds the MAVLink protocol
@@ -337,14 +358,20 @@ launch, landing and climb points are chosen for legality and operational feasibi
     and, since K-2, the optional `transition_height_agl_m` and `waypoint_lookahead_s`.
     `MissionRequest` carries an optional `climb_waypoint` (K-2), and since F-1's WP-6 the
     launch, land and centre as `Site`s rather than waypoints.
-    ✅ `planner._BlackSwift_S3` constructs one (the S3, since K-3).
+    ✅ `planner._BlackSwift_S3` constructs one (the S3, since K-3). Since F-2 a `Vehicle` also
+    carries `takeoff_transition_distance_m` (a VTOL's), `climb_orbit_radius_m` (anything but
+    a multirotor), `horizontal_acceleration_ms2` (a multirotor's, required) and
+    `operator_handoffs`, plus `is_multirotor`; `CandidatePlan` carries `grid_waypoints`, the
+    phase waypoints, `flown_path` and `aircraft_provisional`.
   - `sun.py` — local→UTC datetime resolver (`resolve_mission_datetime(date_text, time_text, timezone_name)`,
     strict since F-1's WP-3; `mission_datetime`) + pysolar sun azimuth/elevation (`create_sun_state`).
     The two pysolar calls run inside `_pysolar_without_leap_second_warning()`; see the J-6
     warning gate below.
   - `aircraft_math.py` — endurance → distance budget, duration, battery margin, plus the
     V2C wind triangle (**reporting only** as of 2026-09-08 — see constraint 4), the
-    camera-rollout math, and `waypoint_capture_distance_m` (K-2).
+    camera-rollout math, `waypoint_capture_distance_m` (K-2), and since F-2 the multirotor's
+    full-stop corners (`multirotor_inset_m`, `multirotor_corner_penalty_s`,
+    `line_change_penalty_s`) and `descent_overrun_min`'s vertical tail.
   - `geo.py` — geodesic math + M1-centered lawnmower grid geometry (the M1-centering
     becomes a *default* rather than an invariant under Step F).
   - `weather.py` — **leaf**: live NWS weather for a lat/lon/datetime → populated `Weather`, or `None` (planner falls back to the stub).
@@ -365,15 +392,24 @@ launch, landing and climb points are chosen for legality and operational feasibi
     [F-1, agreed](#f-1-agreed-2026-11-06).
   - `profiles.py` — **leaf** (F-1, WP-2): the sites and aircraft a plan is made from.
     `load_sites` (the built-ins plus the user's site files), `resolve_place`,
-    `load_aircraft` (built-in names only until F-2) and `fingerprint`. `planner` imports it
-    since WP-6.
+    `load_aircraft` and `fingerprint`. `planner` imports it since WP-6. Since F-2
+    `load_aircraft(ref)` takes a built-in's name or a path to the user's own profile file and
+    returns a `LoadedAircraft(vehicle, record, payload, provisional)`; it checks the profile's
+    keys per vehicle class and every value, collecting every problem into one refusal, and
+    `fingerprint` hashes the canonical JSON (a whole `21.0` hashes as `21`).
   - `validator.py` — **docstring only, no code.** Its docstring still describes the
     **cancelled** C-2 RTH/crosswind gate; read it as history, not as a spec. What
     validation survives is narrowed and sidelined — see Step E.
 - `profiles/sites.json` — the built-in sites (Terrace Point and M1), in the same format as a
   user's site file. It ships with the repo, and the engine finds it beside `src/`, never in
   a user folder.
-- `tests/` — tiered pytest harness (`test_0_*` … `test_7_*`, **ten** files, 189 tests, `test_7_entry_point.py` the last); see [Setup & run](#setup--run).
+- `profiles/aircraft/*.json` — the built-in aircraft (F-2), one flat JSON object each, in the
+  same format as a user's profile: `blackswift_s3.json` (the regression anchor),
+  `px4_vtol_provisional.json` and `px4_hexacopter_provisional.json` (stand-ins, labelled
+  PROVISIONAL, until the test airframes' numbers arrive). Each file's stem is its name.
+- `tests/` — tiered pytest harness (`test_0_*` … `test_7_*`, **eleven** files since F-2 added
+  `test_5_phases.py`, 249 tests as of F-2's close, `test_7_entry_point.py` the last); see
+  [Setup & run](#setup--run).
 - `exp2.plan`, `exp..plan` — **real QGroundControl exports for this site**, and until
   2026-09-30 the only ground truth the repo had for the `.plan` format. Several format
   questions that docs left ambiguous are settled by reading them, and the J-7 tests read
@@ -405,7 +441,8 @@ launch, landing and climb points are chosen for legality and operational feasibi
 - **Functions work from their parameters, not from module-level singletons.** `planner`
   declares `_BlackSwift_S3`, `_BlackSwift_S3_record`, `_BlackSwift_S3_usable_endurance_m`,
   `_Calypso_payload` and `_BUILT_IN_SITES` at module scope for `plan_default_mission`
-  (`plan_mission` also uses `_Calypso_payload` and `_BUILT_IN_SITES`'s defaults), and
+  (since F-2 `plan_mission` builds its sensor from the profile's payload and passes all three
+  sites, so only `plan_default_mission` reads those singletons), and
   `build_candidate_plan` *receives* everything it uses. (The `_Launch_Waypoint`, `_Land_Waypoint` and
   `_M1_Waypoint` singletons went in F-1's WP-6, when the request began carrying sites.)
   Reaching for a global inside the function would be silently correct for the default plan
@@ -444,8 +481,9 @@ launch, landing and climb points are chosen for legality and operational feasibi
   - **Names:** snake_case for locals, parameters and private attributes. Public attribute
     and function names are an API; tests and CLAUDE.md reference them. Rename one only
     as its own change, never as style. The known holdouts are `is_VTOL`, `waypoint_ID`,
-    `to_CSV_row`, `total_flight_distance` (no `_m`), `V1_DEFAULT_SENSOR_ALONG_TRACK_FOV_DEG`
-    (`_DEG`), and the capitalized `planner` singletons (`_BlackSwift_S3`, ...).
+    `to_CSV_row`, `total_flight_distance` (no `_m`), and the capitalized `planner` singletons
+    (`_BlackSwift_S3`, ...). (`V1_DEFAULT_SENSOR_ALONG_TRACK_FOV_DEG` was one until F-2
+    retired it into the aircraft profiles.)
   - **Tests** reach objects through public getters, never `obj._private` attributes.
   - **Writing:** comments state what is true *now*. History stays, but dated and labeled
     as history (the `⚠️ 2026-09-08` notes). A claim about a module that does not exist yet
@@ -621,9 +659,12 @@ Read this before touching the grid, classification, or output code.
 
 - **Transit bearings (V2 Step J-4.5, done).** `plan.departure_bearing_deg` (**176.1°**
   for the S3 since F-1's WP-4, 176.3° before; 174.9° for the S2 after the rollout fix) and
-  `plan.approach_bearing_deg` (**343.3°**; 344.6° for the S2) are set by
+  `plan.approach_bearing_deg` (**343.24°** since F-2, 343.3° before; 344.6° for the S2) are set by
   `set_transit_bearings` from the same waypoint pairs J-4 measures for the transit. Since
-  K-4 the departure bearing points from the pad to the climb point. Since WP-4 that climb
+  K-4 the departure bearing points from the pad to the climb point (for a multirotor, which
+  has none, to line 1's first turn, since F-2). Since F-2 the approach is measured into the
+  land point from the last waypoint not over it: a VTOL's low waypoint, 300 m out on the
+  approach (`planner._approach_origin`). Since WP-4 that climb
   point sits toward line 1's first turn as `geo` placed it, before Strat 1 moves the turn
   110 m back, which turned the departure 0.25°. **Reporting only** — they reach the
   terminal summary and the pilot-notes PDF, never the `.plan` (a heading in the file would
@@ -634,10 +675,11 @@ Read this before touching the grid, classification, or output code.
     `bearing_between(waypoints[-2], waypoints[-1])`, mutation-verified to fail otherwise.
   - The approach sits **6.3° off the pad→M1 reciprocal** (349.6°) for a shore launch (5.0°
     for the S2), because 22.4 km of transit dominates a few-km grid. **A boat launch breaks
-    that** — from 2 km out the S3's approach is 301.0° over a 4.0 km leg since F-1's WP-4
+    that** — from 2 km out the S3's approach is 300.9° over a 4.0 km leg to the pad (3.7 km to the
+    low waypoint) since F-2 (301.0° at F-1's WP-4)
     (55.4° before, when that boat flew 11 lines; 305.2° for the S2). Never brief the number
     from memory; recompute it.
-  - Operational use: a wind **from ~163.3°** is a pure tailwind on the approach, which the
+  - Operational use: a wind **from ~163.2°** (163.3° before F-2) is a pure tailwind on the approach, which the
     S3 meets as it slows to transition to hover over the pad. A belly landing is now an
     emergency only. Crab on approach at the S3's 21 m/s cruise: 5.5° at 2 m/s crosswind,
     11.0° at 4, 16.6° at 6, 22.4° at 8, 28.4° at 10 (6.4° to 33.8° at the S2's 18 m/s).
@@ -692,18 +734,34 @@ Read this before touching the grid, classification, or output code.
 - **Takeoff and landing phases (V2 Step K-4, built 2026-10-27).** ⚠️ **Read the K-4 entry
   in [Step K](#k-s3-adoption-closed-2026-11-03--k-5-not-built) before touching the
   budget, the transit or the takeoff item.** In short:
-  - **Climb point:** a plan field, not a waypoint.
+  - **Climb point:** the centre of the orbit, a plan field and, since F-2, a mission waypoint
+    (the loiter-to-altitude item's). A multirotor has none.
   - **Budget:** the climb and hand-offs are reserved before sizing, and the descent rides
     the approach.
   - **Takeoff altitude:** a VTOL's is its transition height (10 m standard).
   - **Camera and legs:** the S3's capture distance is its early camera start and its
     shortest allowed leg.
+  - **Since F-2 (2026-12-10) the phases follow the vehicle's class** (see
+    [F-2, as built](#f-2-as-built-2026-12-10)):
+    - **VTOL:** takeoff to its transition height toward a takeoff point its transition
+      distance out (300 m); the orbit's centre max(r + 100, transition distance + r) from
+      the pad (the S3's 800 m); home over a top of descent to a low waypoint 10 m above the
+      land site, 300 m out on the approach, then VTOL land.
+    - **Multirotor:** a vertical climb over the pad to mission altitude (no orbit, no Strat 1),
+      a full stop at each corner (inset V²/2a, each line change 2V/a), and home over a top of
+      descent to a low waypoint 10 m over the land point; its last 10 m are vertical and
+      always charged.
+    - **Fixed wing:** K-4 as before (orbit climb, glide to the pad, no low waypoint).
+    - **Hand-offs:** the profile's count × `OPERATOR_HANDOFF_RESERVE_min` (the S3's 2, the PX4
+      vehicles' 0).
 
 - **Pilot notes (V2 Step K-6, built 2026-11-03).** `planner._pilot_notes` builds a tuple of
   notes in Step 8, and `CandidatePlan.pilot_notes` carries it. The summary prints each as
   an `RPIC NOTE:` line, and the pilot-notes document will read the same tuple. The texts are
   `PILOT_NOTE_*` templates in `constants.py`, beside `RPIC_NOTE_FINAL_FRAME`. **Notes report;
   none rejects or reshapes a plan** (constraint 4). In print order, most urgent first:
+  0. **A PROVISIONAL aircraft profile** (`PILOT_NOTE_PROVISIONAL_AIRCRAFT`, since F-2),
+     first, because every figure in the plan rests on it.
   1. **The design wind above the aircraft's wind rating** (`vehicle_wind_rating`, strictly
      above).
   2. **The forecast's sustained wind or gust at 10 m above the rating**, compared as NWS
@@ -717,11 +775,14 @@ Read this before touching the grid, classification, or output code.
      forecast-age or lead-time threshold exists.
   4. **A turn onto line 1 wider than Strat 1's 120° cap** (`PILOT_NOTE_STRAT1_CAPPED`,
      since F-1's WP-4): its lead-in is sized at the cap, so line 1's first images may be
-     banked.
+     banked. Since F-2 only for a vehicle that banks: a multirotor stops at the corner.
   5. **A re-run on a different engine version** (`PILOT_NOTE_ENGINE_VERSION_CHANGED`, since
      F-1's WP-6), passed in by `plan_mission` as `extra_notes`.
-  6. **The two operator hand-offs**, every plan, because every vehicle is charged them.
-  7. **`RPIC_NOTE_FINAL_FRAME`**, every plan, moved into the tuple unchanged.
+  6. **`TRIG_MODE=4`** (`PILOT_NOTE_TRIG_MODE`, since F-2), for a PX4 vehicle
+     (`PX4_FIRMWARE_TYPE`, 12): its distance triggering needs that vehicle parameter.
+  7. **The operator hand-offs** (`PILOT_NOTE_HANDOFF`), since F-2 only when the profile has
+     any, with its count (the S3's 2). Before F-2 every plan carried it.
+  8. **`RPIC_NOTE_FINAL_FRAME`**, every plan, moved into the tuple unchanged.
   - ⚠️ **A default never stands in for a forecast.** A wind field `weather.py` defaulted
     reads as dead calm, so it is never compared with the rating, and when the sustained
     wind was defaulted the note says it went unchecked. The stub is never compared at all.
@@ -752,8 +813,17 @@ Read this before touching the grid, classification, or output code.
     home and its own deck height (2 m for a 2 m deck, where every home used to say 16 m).
     `_QGC_PLANNED_HOME_POSITION` was **retired**; it had put the 50 m climb-out height where
     QGC expects the home's AMSL altitude. Until WP-7 home was the takeoff item's lat/lon plus
-    `TERRACE_POINT_AMSL_m`. It comes from the launch site because F-2 moves a VTOL's takeoff
-    item 300 m out.
+    `TERRACE_POINT_AMSL_m`. It comes from the launch site because a VTOL's takeoff item sits
+    300 m out since F-2; a multirotor's and a fixed wing's sit on home.
+  - **The F-2 items (2026-12-10).** The waypoints carry the phases, and `_plan_items` turns
+    each into its item: the climb point a `loiter_to_alt` (MAV_CMD 31, frame 0, params
+    `[1, radius, 0, 1, lat, lon, altitude]`: heading required, tangent exit), the top of
+    descent and the low waypoint plain navs (frame 0; the low one 10 m above the land site),
+    and a multirotor's takeoff a `speed` item after it (MAV_CMD 178, frame 2, no altitude
+    keys, params `[1, cruise, -1, 0, 0, 0, 0]`). Takeoff altitude by class: a VTOL's transition
+    height, a multirotor's mission altitude less the launch elevation, a fixed wing's
+    `TAKEOFF_REL_m`. `ACCEPTANCE_RADIUS_m` is 0 on every nav item (the user's Q23, made in
+    F-2), so each vehicle uses its own.
   - **Camera items omit all three altitude keys** (`Altitude`, `AltitudeMode`,
     `AMSLAltAboveTerrain`), keyed on the `MISSION` row's `None`. `exp..plan`'s own DO item
     confirms this is what QGC writes; see "What `exp..plan` adds".
@@ -763,13 +833,16 @@ Read this before touching the grid, classification, or output code.
     silently: the file still writes. The word "MISSION" in the constant's name is the
     trap; a note beside the table says so. The constant is a QGC constant, so renaming it is
     the user's call.
-  - Measured on the default plan, flown by the S3 since K-3 (2026-11-03): 65 items = 7N + 2;
-    commands 16×45, 206×18, 84×1, 85×1 (VTOL takeoff and land); frames 0×45, 2×18, 3×2;
-    header vehicle 21, firmware 0, cruise 21, hover 1; 34,257 bytes. The S3's boat plan gives
-    93 = 7·13 + 2 since F-1's WP-4 (79 = 7·11 + 2 before). A PX4 fixed wing flying the default mission (`_fixed_wing_plan()`, the S2's
-    numbers) gives 51 = 7·7 + 2 with 22/21, and a multirotor gives 22/21 with `hoverSpeed`.
-    For the S2 at J-5 the default was 65 items with 22/21, 34,248 bytes (35,615 before the
-    camera-key fix).
+  - Measured on the default plan, flown by the S3, since F-2 (2026-12-10): 68 items = 7N + 5
+    (the loiter, the top of descent and the low waypoint); commands 84×1, 31×1, 16×47,
+    206×18, 85×1; frames 0×48, 2×18, 3×2; header vehicle 21, firmware 0, cruise 21, hover 1;
+    35,806 bytes. The S3's boat plan gives 95 = 7·13 + 4 (no top of descent: its approach is
+    too short). The PX4 VTOL from Terrace Point gives 54 = 7·7 + 5 (vehicle 22, firmware 12),
+    the PX4 hexacopter from the boat 25 = 7·3 + 4 (22, 178, 16×16, 206×6, 21), and a PX4 fixed
+    wing flying the default mission (`_fixed_wing_plan()`, the S2's numbers) 52 = 7·7 + 3
+    (22, 31, …, 21). History: through F-1 the S3's default was 65 = 7N + 2 items, 34,257
+    bytes (16×45, 206×18, 84, 85), its boat 93; for the S2 at J-5, 65 items with 22/21,
+    34,248 bytes (35,615 before the camera-key fix).
   - **All of the above is pinned by J-7** (`tests/test_6_outputs.py`, 22 tests). ⚠️ **Every
     expected value there is a MAVLink-spec literal or is read out of `exp2.plan`,
     `exp..plan` or `roundtrip_qgc.plan`, never out of `constants.py`.** A test that read the
@@ -822,6 +895,10 @@ Read this before touching the grid, classification, or output code.
   package; no agent-spawning tool was available in that session, so one agent did the
   recall and the builder self-audited with the mutation runs above — worth a second pair of
   eyes at the next session.
+  - **Since F-2 (2026-12-10):** the loiter-to-altitude item is a placemark like any
+    positional item (WPML has no loiter-to-altitude), and a multirotor's speed item writes
+    nothing (every placemark already flies the plan's cruise speed). So the KMZ has one
+    placemark per entry of `plan.waypoints`.
 
 - **J-6 warning gate (cleared 2026-09-22; held when J-6 landed; re-run 2026-09-25,
   2026-09-30, 2026-10-18, 2026-10-27, 2026-11-03 and 2026-12-10).** The console must stay quiet enough for J-6's new output to be read. That is
@@ -853,7 +930,12 @@ Read this before touching the grid, classification, or output code.
   same three dates and `--json` clean. After the DJI WPML KMZ writer (2026-12-10), which
   added the summary's `KMZ ->` line and the fifth artifact: 198 tests under `-W error`,
   pyright 0, and the entry point exiting 0 with nothing on stderr on 2026-01-01,
-  2026-12-11 and 2027-02-15, and in `--json` mode.
+  2026-12-11 and 2027-02-15, and in `--json` mode. After F-2 (2026-12-10), which added the
+  summary's `Aircraft:` line and the new pilot notes: 249 tests under `-W error` (235 before F-2's test audit), pyright 0
+  over `src`, `tests`, `flight_plan_maker.py` and `conftest.py`, and the entry point exiting
+  0 with nothing on stderr for the S3 on 2026-01-01, 2026-12-11 and 2027-02-15 and in
+  `--json` mode, for `px4_vtol_provisional` (also on 2026-12-11 with `--json`), and for
+  `px4_hexacopter_provisional` from the boat (`--launch 36.768,-122.02,2`).
   - `simplekml`'s `codecs.open()` DeprecationWarning is **fixed at source**. `write_kml`
     writes `kml.kml()` itself with `open(..., encoding="utf-8", newline="")` instead of
     calling `kml.save()`. Verified byte-identical to `save()`.
@@ -917,7 +999,16 @@ Read this before touching the grid, classification, or output code.
   home test: 170. WP-8 retired the test of `_design_wind_ms` (WP-9 covers the flag), and
   the WP-6 audit added two: 171. The WP-7 audit added five to `test_6`, and WP-9 added
   `tests/test_7_entry_point.py`, 12 Tier 5 tests of the entry point: 188. The WP-9 audit
-  added one and extended seven: 189.
+  added one and extended seven: 189. The DJI KMZ writer added nine to `test_6`: 198. F-2
+  (2026-12-10) rebased every test that read the S3's constants, the old orbit rule or
+  `waypoints[1:-1]` as the grid, and added 37: Tier 0–2 (`test_1_profiles`, `test_2`: the
+  aircraft file, its checks, the provisional built-ins, the multirotor corner math, the
+  descent's vertical tail), Tier 3–4 (the new `tests/test_5_phases.py`, 16 with its
+  parametrized cases, and one in `test_4` for the top of descent a vehicle would skip) and
+  Tier 5 (`test_6`: the VTOL and hexacopter items, acceptance radius 0, the PX4 notes;
+  `test_7`: a profile by path and its re-run, the hexacopter's battery refusal, the
+  summary's aircraft line): 235. F-2's test audit (an agent, 110 deliberate breaks) added 14
+  more, 12 in `test_5_phases` and 2 in `test_7`: 249.
 - **Known defects and deferred items:**
   - ✅ ~~The budget and the reported duration exclude the transit legs.~~ **Fixed in J-4.**
   - ✅ ~~Launch/land constants are stale.~~ **Fixed in J-1**, and the waypoint names followed
@@ -1210,7 +1301,9 @@ steep descent capability**, which is precisely why Terrace Point works as a sing
   18 m/s, the speed every budget assumed until K-3. Since K-3 the default is the S3 at
   **21 m/s = `BLACKSWIFT_S3_CRUISE_SPEED_ms`**, which the header carries. The S3 doesn't fly
   a QGC file at all (it flies BlackSwift's XML, which the engine does not write), so the
-  header speaks only to a QGC-flown vehicle. So no `DO_CHANGE_SPEED` (178) is emitted. **Step G must revisit this:** once the
+  header speaks only to a QGC-flown vehicle. So no `DO_CHANGE_SPEED` (178) was emitted. ✅ **F-2 (2026-12-10) emits one for a
+  multirotor** after its takeoff, at the profile's cruise (PX4 otherwise flies its 5 m/s
+  `MPC_XY_CRUISE`); a VTOL or fixed wing still gets none. The history: **Step G must revisit this:** once the
   aircraft is user-settable, the engine's cruise speed and the autopilot's can differ.
   Emitting a `DO_CHANGE_SPEED` after takeoff is then the fix (QGC's own "Flight speed"
   setting does exactly that).
@@ -1234,7 +1327,8 @@ steep descent capability**, which is precisely why Terrace Point works as a sing
 **✅ J-5's PREREQUISITE IS CLEARED — `Vehicle` is adopted.** At J, `BLACKSWIFT_VEHICLE_TYPE
 = 1` (Fixed Wing) and `BLACKSWIFT_FIRMWARE_TYPE = 12` (PX4) were in `constants.py`, and
 `planner._Black_Swift = Vehicle(...)` read them. K-3 deleted both with the S2; the S3 is
-`BLACKSWIFT_S3_VEHICLE_TYPE = 21` and `BLACKSWIFT_S3_FIRMWARE_TYPE = 0`. Measured on the
+`BLACKSWIFT_S3_VEHICLE_TYPE = 21` and `BLACKSWIFT_S3_FIRMWARE_TYPE = 0` (both in
+`blackswift_s3.json` since F-2). Measured on the
 default plan at J:
 `vehicle_type 1`, `firmware_type 12`, `is_VTOL False`, `hover_speed_ms 0` — all four fields
 `_serialize_qgc` branches on are reachable. `Vehicle.__init__` **raises** on an invalid
@@ -1297,9 +1391,10 @@ The rest:
 - **Two divergences from `constants.py`**, flagged not changed — these are QGC constants and
   therefore user territory:
   - QGC writes `0` for takeoff yaw where `TAKEOFF_YAW_deg = None` would emit `null`.
-  - QGC writes `0` for acceptance radius where `ACCEPTANCE_RADIUS_m = 28.5`. `0` means "use
-    the vehicle default"; 28.5 m is a deliberate override tied to the S2 turn radius. Valid
-    either way.
+  - ~~QGC writes `0` for acceptance radius where `ACCEPTANCE_RADIUS_m = 28.5`.~~ **No longer a
+    divergence since F-2 (2026-12-10):** `ACCEPTANCE_RADIUS_m` is 0, "use the vehicle
+    default", the user's Q23 decision. History: 28.5 m was a deliberate override tied to the
+    S2 turn radius.
   - **The 2026-09-30 round trip kept both of ours.** QGC writes these values when it builds
     a plan itself, and keeps ours when it loads our file.
 - **No `DO_SET_CAM_TRIGG_DIST` items appear in it.** The camera reference is
@@ -1339,7 +1434,8 @@ for each change. In outline:
   - ✅ **K-1 built 2026-10-27.** The `BLACKSWIFT_S3_*` block sits **beside** the S2 block,
     with `BLACKSWIFT_FMS_LOOKAHEAD_s` = 3.0, `CLIMB_ORBIT_RADIUS_m` = 500,
     `CLIMB_ORBIT_PAD_CLEARANCE_m` = 100, `OPERATOR_HANDOFF_RESERVE_min` = 1 and
-    `EXTENSION_XML`. The S2 block was **deleted in K-3**, with its last reader (the R-3/R-4
+    `EXTENSION_XML`. (F-2, 2026-12-10, retired the S3 block, the lookahead and
+    `CLIMB_ORBIT_RADIUS_m` into `profiles/aircraft/blackswift_s3.json`.) The S2 block was **deleted in K-3**, with its last reader (the R-3/R-4
     pattern). The user's decisions: vehicle type **21 (`MAV_TYPE_VTOL_TILTROTOR`)**,
     firmware **0 (`MAV_AUTOPILOT_GENERIC`)**, and `BLACKSWIFT_S3_MAX_HOVER_SPEED_ms` =
     **1 m/s** (2026-10-27: the S3 was not designed to travel laterally in hover and almost
@@ -1389,7 +1485,9 @@ for each change. In outline:
   - ✅ **K-4 built 2026-10-27.**
     - **Climb point:** `MissionRequest.climb_wp`, or by default the centre of an orbit on
       the departure bearing, `CLIMB_ORBIT_RADIUS_m` + `CLIMB_ORBIT_PAD_CLEARANCE_m` (600 m)
-      out from the pad, in line with line 1's first waypoint. It is a plan field
+      out from the pad, in line with line 1's first waypoint. (Since F-2 the radius is the
+      profile's, the centre max(r + 100, transition distance + r) out, 800 m for the S3, and
+      the climb point is also a mission waypoint, the loiter-to-altitude item's.) It was a plan field
       (`climb_waypoint`, `climb_orbit_radius_m`), **not** a waypoint, so the `.plan` and the
       KML keep their shape. The outbound transit runs through it, the departure bearing
       points at it, and Strat 1 measures line 1's arrival from a given climb point.
@@ -1403,7 +1501,9 @@ for each change. In outline:
     - **Shortest leg:** `_check_minimum_legs` raises if any leg is shorter than the capture
       distance. It's geometry, a sizing failure, not a gate.
     - **Applies to every vehicle:** there is no "who flies it" field, so a PX4 vehicle is
-      also charged the orbit climb and the hand-offs. That's conservative.
+      also charged the orbit climb and the hand-offs. That's conservative. ✅ **Superseded
+      in F-2 (2026-12-10):** the phases follow the vehicle's class (a multirotor climbs and
+      lands vertically) and the hand-offs are the profile's count (none for a PX4 vehicle).
   - **Measured after K-4** (2026-01-01, 9 m/s): **9 lines, 74.3 min, 15.7 min margin**
     (grid 33.5 / transit 40.8 min, 87,460 m flown). Inset 601.9 m, lead-in 110.3 m at
     119.0°, departure 176.3°, approach 343.3°. The climb point is 600 m out on 176.3°. The
@@ -1418,7 +1518,8 @@ for each change. In outline:
 - **K-1 to K-4 and K-6 were committed by the user** (`b3337b6`, `677f68a`, `afcb6f4`, `701794c`). The two
   decisions left open at the 2026-10-27 pause were settled on 2026-11-03:
   1. **Per-vehicle phase charging is left to Step G.** The default aircraft may change
-     soon, so no more S3-only work is wanted until that is settled.
+     soon, so no more S3-only work is wanted until that is settled. ✅ Built in F-2
+     (2026-12-10), which took in Step G.
   2. **K-6's summary half is built** (2026-11-03), with the user's addition: pilot notes for
      winds above the aircraft's wind rating and for weather that isn't a forecast. See the
      K-6 bullet under Current state. The S3-only belly-landing note was not built.
@@ -1444,19 +1545,22 @@ for each change. In outline:
 - ✅ **Tests** that read the S2 as the default aircraft were rebased in K-3, and the gap
   K-3 left (a fixed wing's takeoff altitude) was closed in K-7.
 
-### F. Mission and aircraft configurability (UNDER WAY — F-1 COMPLETE 2026-12-09)
+### F. Mission and aircraft configurability (UNDER WAY — F-1 COMPLETE 2026-12-09, F-2 COMPLETE 2026-12-10)
 Per constraints 2 and 3 as amended on 2026-11-06. Step F's goal is **plans ready for a
 real-world test on a PX4 VTOL and a hexacopter, both flown through QGC.** It takes in most
 of Step G (aircraft profiles, the multirotor branch, per-vehicle phases) and Step E's
 legality checks. The design was settled with the user in a 33-question session on
 2026-11-06. **F-1 is complete: WP-0 and WP-1 landed on 2026-11-08, and WP-2 to WP-10 on
-2026-12-09.** The user wants to be closely involved in this phase, and
+2026-12-09.** **F-2 is complete (2026-12-10):** grilled and agreed the same day (Q1–Q8), built
+with its tests, 249 in all. The user wants to be closely involved in this phase, and
 agreed F-1's functions item by item on 2026-11-06, before any code.
 
-**▶ START HERE (2026-12-09): F-1 is complete. Next, the new requirements' questions, then F-2.**
+**▶ START HERE (2026-12-10): F-2 is complete. Next, the maps step (F-M).**
+- **F-2:** decisions in [F-2, agreed](#f-2-agreed-2026-12-10), the build in
+  [F-2, as built](#f-2-as-built-2026-12-10).
 - **Git.** The branch is `custom-missions`, off `main` at `f2dab26` (PR #3's merge). The user
-  committed WP-0 (`61fb17e`, `aa1f4be`, `11a721c`) and WP-1 (`6b4bdba`). Everything since,
-  and these doc edits, were uncommitted on 2026-12-09. Git is the user's.
+  committed F-1, the maps' docs and the DJI writer (through `f7bf78f`). F-2's changes and
+  these doc edits were uncommitted on 2026-12-10. Git is the user's.
 - F-1's functions, rules and work packages are in [F-1, agreed](#f-1-agreed-2026-11-06), and
   each package as built is under the package table there. The planning artifact's F-1 card
   holds the same packages in detail.
@@ -1473,13 +1577,19 @@ agreed F-1's functions item by item on 2026-11-06, before any code.
   three-member council mapped what the maps need: see "New requirements" and "What the
   maps need" below.
 - **Next:**
-  - all design questions and the council's eight decisions are now answered (Q15, Q18,
-    Q19, Q20 on 2026-12-09; the eight decisions on 2026-12-10 — see "What the maps need"),
-    so the maps step's unblocked packages (M-0, F-2a, M-1, M-3, M-2's FAA and CUSP data)
-    can start, in an order the user directs;
-  - F-2's real profiles still wait on the test airframes' numbers;
-  - the user bumps `ENGINE_VERSION` with the push that ends F-1 and starts F-2
-    (decision 7).
+  - the maps step's packages (M-0, M-1, M-3, M-2's FAA and CUSP data; F-2a, its F-2 slice,
+    was built with F-2), in an order the user directs: all its design questions and the
+    council's eight decisions are answered (Q15, Q18, Q19, Q20 on 2026-12-09; the eight
+    decisions on 2026-12-10 — see "What the maps need");
+  - the user's QGC round trips on both test aircraft (load a fresh `.plan` from each PX4
+    profile into QGC, save a copy, and diff it, as in "What `exp2.plan` settles");
+  - the hexacopter's corner behaviour checked in the simulator with a plan (the user's open
+    item on Q7; the engine assumes a full stop);
+  - the test airframes' real numbers, to replace the PROVISIONAL profiles with the user's
+    own files;
+  - the user bumps `ENGINE_VERSION` with the push that ends F-2 and starts the next step
+    (decision 7; it still reads `"2.F-1"`). The F-2 aircraft fingerprints differ from F-1's,
+    so an F-1 settings file's re-run is refused.
 
 #### Decided 2026-11-06
 - **Refusals.** No unflyable plan is ever written: the user is told why, and no files are
@@ -1550,7 +1660,7 @@ F-1 settled the naming rule: a key carries its unit, and its flag is `--` plus t
 |---|---|
 | `name`, `out_dir`, `outputs` (kml, png, plan) | "V2 Plan", `./CALYPSO_OUTPUT`, all three. The resolved settings are always written. |
 | `date`, `time` (takeoff), `timezone` | 2026-01-01, 10:00, `America/Los_Angeles` |
-| `aircraft` | required: a built-in name or a path to a profile file (a path from F-2) |
+| `aircraft` | required: a built-in name (`blackswift_s3`, `px4_vtol_provisional`, `px4_hexacopter_provisional`) or a path to a profile file (live since F-2) |
 | `authorization` | required from F-6: a built-in name or a path |
 | `sites` | none: paths to the user's site-library files |
 | `launch`, `land` | `terrace_point`. A site name or `"lat,lon,elevation_m"`; `land` defaults to `launch`. |
@@ -1578,7 +1688,7 @@ F-1 settled the naming rule: a key carries its unit, and its flag is `--` plus t
 | Step | Builds |
 |---|---|
 | F-1 | Settings and places: see [F-1, agreed](#f-1-agreed-2026-11-06) |
-| F-2 | Aircraft profiles (built-in S3, test VTOL, test hexacopter) and PX4-correct plans: per-class phases, the new `.plan` items (home already comes from the launch point, since F-1's WP-7), the multirotor grid branch, pilot notes (`TRIG_MODE=4`; hand-offs only when the profile has them), QGC round trips on both aircraft |
+| F-2 | ✅ 2026-12-10. Aircraft profiles (built-in S3, test VTOL, test hexacopter) and PX4-correct plans: per-class phases, the new `.plan` items (home already comes from the launch point, since F-1's WP-7), the multirotor grid branch, pilot notes (`TRIG_MODE=4`; hand-offs only when the profile has them), and `flown_path` (F-2a). Owed by the user: QGC round trips on both aircraft |
 | F-3 | The remaining mission settings: altitude, reserve, overlaps, off-nadir, outputs, climb point and radius |
 | F-4 | The grid model: centre as a location, any count ≥ 1, the overflight flag, the requested imaged box, imaged area. It also decides the fate of the three unread `V1_DEFAULT_*_km` constants, since no default request exists |
 | F-5 | The sun at mid-grid, and forecasts at launch and grid centre |
@@ -1656,7 +1766,8 @@ but a rule changes only with the user.
      floor the land's, and the QGC home is the launch's lat, lon and elevation.
    - `V1_LAUNCH_POINT_*`, `V1_LAND_POINT_*` and `M1_MOORING_*` retire with their last
      reader. `TERRACE_POINT_AMSL_m` stays, because the QGC block reads it.
-10. **Aircraft before F-2:** only `blackswift_s3`, built from the `BLACKSWIFT_S3_*`
+10. **Aircraft before F-2** (history; F-2 made aircraft JSON files, with paths allowed):
+    only `blackswift_s3`, built from the `BLACKSWIFT_S3_*`
     constants and fingerprinted from those values. A path is refused until F-2 designs the
     aircraft file format. The setting is required, so a bare run is refused with "aircraft
     is required (built-in: blackswift_s3)".
@@ -2219,6 +2330,185 @@ audit) through
 user's own profiles, and the COA's terms for F-6's authorization profile. A hexacopter
 can't reach M1 from Terrace Point, so its test plan needs a boat launch.
 
+#### F-2, agreed 2026-12-10
+The user asked for F-2 to be built on 2026-12-10, before the test airframes' numbers
+arrived. A grilling session the same day (Q1–Q8 below) settled what the 2026-11-06 design
+left open, and the user confirmed the result before any code. These sit on top of
+"Decided 2026-11-06" (VTOL and hexacopter phases, acceptance radius 0, hand-offs as a
+profile field, Strat 1 for banking vehicles only).
+
+1. **Q1, provisional built-ins.** The repo ships two built-in profiles labelled
+   PROVISIONAL, so the PX4 branches can be flown and tested before the real numbers arrive.
+   The user's real profiles replace them, on the user's machine. A plan made with a
+   provisional profile gets a pilot note saying so.
+   - `px4_vtol_provisional`: MAVLink 22 (standard VTOL), PX4 (12), flying the retired S2's
+     PX4-SITL-flown numbers, the ones the rollout constants were calibrated on: 90 min,
+     18 m/s cruise, 12 m/s stall, 15 m/s wind rating, climb 3.35 and descent 1.80 m/s,
+     57 m turn radius, 10 s turn penalty. Transition 10 m, takeoff transition distance
+     300 m, climb orbit 80 m (PX4's `NAV_LOITER_RAD` default), hover 5 m/s
+     (`MPC_XY_CRUISE` default), no hand-offs.
+   - `px4_hexacopter_provisional`: MAVLink 13, PX4 (12), PX4 defaults where they exist:
+     30 min, 10 m/s cruise and hover, 10 m/s wind rating, climb 3 m/s
+     (`MPC_Z_V_AUTO_UP`), descent 1.5 m/s (`MPC_Z_V_AUTO_DN`), horizontal acceleration
+     3 m/s² (`MPC_ACC_HOR`), no hand-offs.
+   - Both carry the Calypso payload (48° and 36.8° FOV, 30° off-nadir, along-track).
+2. **Q2, the aircraft file.** One aircraft per file, a flat JSON object. The built-ins are
+   files in `profiles/aircraft/<name>.json`, read by the same loader as a user's file, and
+   `--aircraft` takes a built-in name or a path. The `BLACKSWIFT_S3_*` numbers move into
+   `blackswift_s3.json` and the constants retire, their provenance kept in the file's
+   `notes` and here. Keys are required per vehicle class, unknown keys are refused, and
+   every problem is collected into one refusal. Numbers are canonicalised before hashing,
+   so `21` and `21.0` fingerprint alike. The profile carries the payload (sensor name, both
+   FOVs, mounting, off-nadir) and the operator hand-off count.
+3. **Q3, the QGC block (the user's permission, 2026-12-10).** Claude may add
+   `MAV_CMD_NAV_LOITER_TO_ALT` (31) and `MAV_CMD_DO_CHANGE_SPEED` (178), with their param
+   constants, to the QGC block, and sets `ACCEPTANCE_RADIUS_m` to 0 (Q23 of 2026-11-06).
+4. **Q4, the climb orbit.** Its centre sits max(r + 100 m, transition distance + r) from
+   the pad on the departure bearing, so a VTOL finishes its transition at or before the
+   orbit's near edge and then joins it. The S3's centre moves from 600 m to 800 m. The
+   "orbit holds line 1's first turn" refusal uses the orbit's far edge (centre + r).
+5. **Q5, the orbit and the standoff.** The user's condition on Q4, that the orbit mustn't
+   break "the minimum distance rule", means the 0.25 nmi standoff. F-2 has no shoreline or
+   NROZ data, so it can't check it; the maps step's standoff check (M-3/M-4) covers the
+   climb orbit along with everything else flown.
+6. **Q6, the low waypoint.** For both classes it sits 10 m (`TRANSITION_REL_m`) above the
+   land site. A VTOL's is the profile's transition distance (300 m) out on the approach,
+   mirroring the takeoff item; a hexacopter's is directly over the land point. A
+   top-of-descent waypoint, at cruise altitude, sits one descent distance (descent time at
+   cruise speed) before it. When the approach is too short there's no top-of-descent
+   waypoint, and K-4's overrun is charged as before.
+7. **Q7, the hexacopter's corners: a full stop, for now.** The inset is V²/2a (16.7 m at
+   10 m/s and 3 m/s²), and each corner costs V/a, two corners per line change.
+   ⚠️ **Open item (the user):** check the corner behaviour in the simulator with a plan.
+8. **Q8, `plan.flown_path`.** F-2 builds the route as flown in 3D: (lon, lat, AMSL)
+   points through the vertical climbs, the orbit as a helix and the descent ramp. It's
+   data, and it's tested. The maps step (M-0) draws it.
+
+**Still owed by the user:** QGC round trips on both test aircraft (Claude can't run QGC),
+and the real airframe numbers.
+
+#### F-2, as built (2026-12-10)
+Claude built F-2 on 2026-12-10, after the grilling above, with the tests written before the
+suite was run: two forks rebased and extended Tiers 0–2 and 3–4, and Claude did Tier 5.
+- **The profiles (`profiles.py`, `profiles/aircraft/`).** The three built-ins are JSON files
+  whose stems are their names. `BUILT_IN_AIRCRAFT` maps each name to its parsed file (a
+  built-in that doesn't parse is an engine bug and raises at import). `load_aircraft(ref)`
+  takes a built-in's name or a path (anything with `/`, `\` or ending `.json`), taken from
+  the working directory, and returns `LoadedAircraft(vehicle, record, payload,
+  provisional)`.
+  - **The checks** collect every problem into one `PlanRefused` (`invalid_input`, setting
+    `aircraft`, detail `{"given": ref}`):
+    - keys per class: common keys plus fixed wing (turn radius, turn penalty, stall speed,
+      climb-orbit radius), VTOL (those, plus hover speed, transition height and takeoff
+      transition distance) or multirotor (hover speed and horizontal acceleration); a key
+      outside the class's set is refused, and so is a missing one;
+    - MAVLink vehicle and firmware types from `objects`' valid sets, each number's sign,
+      stall below cruise, hand-offs a whole number ≥ 0, `provisional` a bool and `notes` text
+      or a list of text;
+    - the payload: its five keys, FOVs between 0 and 180°, off-nadir from 0 up to 90°, and
+      the along-track mount, the only one `geo` is written for;
+    - an unreadable file, invalid JSON, a repeated key or non-UTF-8 text.
+  - `fingerprint` hashes the canonical JSON, every whole number as an integer, so `21.0`
+    and `21` match (decision 2). Every built-in's fingerprint changed from F-1's, so an F-1
+    resolved-settings file's re-run is refused for its aircraft.
+- **`objects.py`.** `Vehicle` takes `takeoff_transition_distance_m` (a VTOL's only, ≥ 0),
+  `climb_orbit_radius_m` (never a multirotor's, > 0), `horizontal_acceleration_ms2` (a
+  multirotor's, required, > 0) and `operator_handoffs` (an int ≥ 0), each with a getter, plus
+  `is_multirotor`. `CandidatePlan` gains `grid_waypoints`, `takeoff_waypoint`,
+  `top_of_descent_waypoint`, `low_waypoint`, `flown_path` and `aircraft_provisional`.
+  `plan.waypoints` is now every positional mission item in flight order: [takeoff point,
+  climb point (an orbiting vehicle's), grid…, top of descent (if any), low waypoint (a VTOL's
+  or multirotor's), land].
+- **`aircraft_math.py`.** `multirotor_inset_m` (V²/2a), `multirotor_corner_penalty_s` (V/a)
+  and `line_change_penalty_s` (2V/a for a multirotor, else the turn penalty), which
+  `route_duration_min` now uses. `descent_overrun_min` takes `vertical_m`, the part no
+  approach holds, always charged.
+- **`planner.py`.**
+  - The payload is the profile's (`_payload_sensor`, the overlaps still constants until F-3).
+  - The inset is a multirotor's V²/2a, or the rollout inset as before.
+  - The orbit's centre comes from `_climb_orbit_centre_distance_m`, and the refusal fires
+    inside the centre plus r: 1,300 m for the S3, 460 m for the PX4 VTOL.
+  - A multirotor has no climb point, no Strat 1 (its arrival angle is still reported) and no
+    cap note; it departs straight for line 1.
+  - `_takeoff_waypoint`, `_homeward_waypoints` and `_flown_path` place the phases.
+  - The return transit is summed along the homeward waypoints, and the approach bearing is
+    measured into the land point from the last waypoint not over it (`_approach_origin`).
+  - The descent is checked against the leg to the low waypoint.
+  - The capture-distance check walks every mission waypoint but the pad.
+  - `plan_mission` passes the provisional profile's name for its note.
+- **`outputs.py`.** `_plan_items` writes the loiter (31) and a multirotor's speed item (178),
+  and sets the takeoff altitude per class. The QGC command table gained both. The KMZ
+  treats the loiter as a placemark, and the speed item writes nothing.
+- **`constants.py`.** Retired: the `BLACKSWIFT_S3_*` block, `BLACKSWIFT_FMS_LOOKAHEAD_s`,
+  `CLIMB_ORBIT_RADIUS_m`, the payload's FOV, off-nadir, name and mounting constants
+  (`V2_SENSOR_MOUNTING`). New:
+  - `PX4_FIRMWARE_TYPE` and `FLOWN_PATH_ORBIT_STEP_deg` (10°);
+  - the two actions (`top_of_descent`, `low_approach`) and the notes
+    `PILOT_NOTE_PROVISIONAL_AIRCRAFT` and `PILOT_NOTE_TRIG_MODE`;
+  - `PILOT_NOTE_HANDOFF` takes the count;
+  - in the QGC block, with the user's permission (Q3): `_QGC_CMD_NAV_LOITER_TO_ALT`,
+    `_QGC_CMD_DO_CHANGE_SPEED`, the loiter and speed params, and `ACCEPTANCE_RADIUS_m` = 0.
+- **The entry point.** The summary gains an `Aircraft:` line (name, MAVLink class and type,
+  marked PROVISIONAL when the name doesn't already say so), and the climb-orbit line reads
+  "none: it climbs vertically over the pad" for a multirotor. `--json`'s `plan` gains
+  `aircraft` (`name`, `vehicle_type`, `provisional`), and its `climb_orbit` is `null` for a
+  multirotor. The `aircraft` setting's hint names all three built-ins.
+- **Measured (2026-12-10, 2026-01-01 10:00, 9 m/s design wind, no forecast):**
+
+  | Plan | Lines | Duration / margin (min) | Other |
+  |---|---|---|---|
+  | S3 from Terrace Point | 9 | 74.3 / 15.7 | flight 87,460 m (grid 42,242, transit 45,219), departure 176.08°, approach 343.24° (from the low waypoint), climb centre 800 m out (600 before F-2), 68 `.plan` items, 35,806 bytes; the duration, margin, flight and departure match F-1's |
+  | PX4 VTOL from Terrace Point | 7 | 70.2 / 19.8 | inset 470.62 m, lead-in 83.36 m at 117.56°, centre 380 m, 54 items: the S2's numbers flown by PX4, the S2-era 7 lines and inset |
+  | PX4 hexacopter from the boat (`36.768,-122.02,2`) | 3 | 21.6 / 8.4 | inset 16.67 m, no pushback, arrival 78.6°, descent overrun 3.03 min, 25 items |
+  | PX4 hexacopter from Terrace Point | — | refused (`battery`) | 46,818 m needed of 15,300 m usable |
+  | S3 from the boat (16 m deck) | 13 | 75.3 / 14.7 | no top of descent (the approach is too short), overrun 2.49 min (2.26 at F-1's WP-4, when the approach ran to the pad), 95 items |
+  | PX4 VTOL from the boat (2 m deck) | 11 | 65.4 / 24.6 | 2 fit passes |
+
+- **Found and fixed while building:**
+  - **A top of descent the S3 would skip** (found by the Tier 3–4 fork). It sits one
+    descent distance before the low waypoint, and with a very fast descent (100 m/s) that is
+    ~123 m, inside the S3's 126 m capture distance, so the leg check refused a flyable plan.
+    `_homeward_waypoints` now leaves the top of descent out when either of its legs is
+    shorter than the capture distance, and the descent starts at the last grid waypoint
+    instead. Pinned by `test_a_top_of_descent_the_vehicle_would_skip_is_left_out`.
+  - **The summary's aircraft line** said "PROVISIONAL" twice for a profile whose name already
+    says it.
+- **The review output (2026-12-10):** a plan for each aircraft, through the entry point, in
+  `CALYPSO_OUTPUT/F2_review/` (git-ignored), and `F2 flown paths 3D preview.kml`, the three
+  plans' `flown_path` drawn at true altitude by a throwaway scratchpad script. That KML is
+  **not engine output**: drawing the flown path is M-0's job.
+- **Tests:** 249 (198 before F-2), also under `-W error`; pyright 0 over `src`, `tests`,
+  `flight_plan_maker.py` and `conftest.py`. The warning gate held: the entry point exited 0
+  with nothing on stderr for the S3 on 2026-01-01, 2026-12-11 and 2027-02-15 and in
+  `--json`, for `px4_vtol_provisional` (also on 2026-12-11 with `--json`), and for the boat
+  hexacopter. Per file: `test_0` 18, `test_1_datetime_and_sun` 11, `test_1_profiles` 18,
+  `test_1_settings` 14, `test_2` 33, `test_3` 14, `test_4` 30, `test_5_classification` 10,
+  `test_5_phases` 28, `test_6` 55, `test_7` 18.
+- **The test audit (an agent, 2026-12-10)** made 110 deliberate breaks of F-2's code in a
+  scratch copy, and 94 were caught. Its verified tests for 14 of the 16 survivors were added
+  (235 → 249): the VTOL refusal for a last line inside its 300 m transition distance; the
+  helix's direction, entry edge and tangent exit; a short return's vertical drop at the low
+  waypoint; the level run from the low waypoint to the land point; a hexacopter's approach
+  bearing; Strat 1 never moving a multirotor's line 1 (defensive: a multirotor's turn radius
+  is 0 from its profile); the hand-off note's count; the first pass's reserve for a
+  multirotor's vertical landing; the plan flying its profile's payload; a user's provisional
+  profile marked in the summary and `--json`; and the summary's "climbs vertically" line.
+  The two survivors left can't be told from correct code (the homeward waypoints lie on the
+  straight line to the land point, and `descent_overrun_min`'s guard repeats one inside
+  `descent_duration_min`). It found no source defect.
+- **Left open:**
+  - the hexacopter's corners, checked in the simulator with a plan (the user, Q7);
+  - QGC round trips on both test aircraft (the user's);
+  - the real airframe numbers, to replace the provisional profiles;
+  - a check for a climb point the request gives (still F-3's, as since WP-4);
+  - a fixed wing still has no top of descent or low waypoint (no fixed wing is in the test);
+  - the vertical seconds of a VTOL's takeoff to and landing from its transition height are
+    not budgeted (a multirotor's last 10 m are);
+  - `flown_path`'s approximations: the orbit's distance isn't in the budget (K-4's rule), the
+    exit from the orbit is drawn as the tangent toward line 1, and an overrun is drawn as a
+    vertical drop at the low waypoint;
+  - the 0.25 nmi standoff on the climb orbit (Q5), for the maps step.
+
 #### New requirements (the user's organization, 2026-12-09) — designed 2026-12-09, not built
 The user's organization added three requirements on 2026-12-09:
 1. **Permission-only areas on the maps.** Every plan shows the areas that are illegal to
@@ -2463,7 +2753,7 @@ plan):
 
 | Step | For building the maps | For the first test flight's map | Agreement |
 |---|---|---|---|
-| F-2 | **Partly: its route-geometry slice ("F-2a").** The per-class flown path and phase items (VTOL takeoff item 300 m out at the transition height, loiter-to-altitude at the climb point, top-of-descent and low waypoints; the hexacopter's vertical climb and descent), a `flown_path` the maps and the fence draw from, and the orbit radius from the profile, with provisional profiles. Without it the 3D route is invented and the fence misses F-2's takeoff item (300 m out, beyond the 250 m margin), so PX4 refuses the upload. | **Required in full:** today `--aircraft` accepts only `blackswift_s3`, so no map of either test aircraft exists. The real airframe numbers and the vehicles' PX4 parameters (`NAV_LOITER_RAD`, `VT_B_DEC_MSS`, `MPC_XY_CRUISE`, `MPC_ACC_HOR`, `GF_ACTION`, `GF_MAX_VER_DIST`) set the route. | Unanimous on F-2a first |
+| F-2 | **Partly: its route-geometry slice ("F-2a").** The per-class flown path and phase items (VTOL takeoff item 300 m out at the transition height, loiter-to-altitude at the climb point, top-of-descent and low waypoints; the hexacopter's vertical climb and descent), a `flown_path` the maps and the fence draw from, and the orbit radius from the profile, with provisional profiles. Without it the 3D route is invented and the fence misses F-2's takeoff item (300 m out, beyond the 250 m margin), so PX4 refuses the upload. | **Required in full:** on 2026-12-09 `--aircraft` accepted only `blackswift_s3`, so no map of either test aircraft existed (history: F-2 built the PX4 profiles, provisional, on 2026-12-10). The real airframe numbers and the vehicles' PX4 parameters (`NAV_LOITER_RAD`, `VT_B_DEC_MSS`, `MPC_XY_CRUISE`, `MPC_ACC_HOR`, `GF_ACTION`, `GF_MAX_VER_DIST`) set the route. | Unanimous on F-2a first |
 | F-3 | **Partly, depending on Q18:** the climb point and orbit radius. Under a mainland reading the default Terrace Point orbit (~100 m from shore) breaks the standoff, so the orbit placement, F-3's `climb_point` and `climb_orbit_radius_m` and F-2's profile radius all edit `_default_climb_waypoint` and `_check_climb_orbit_clears_line_one` (`planner.py:398-446`) and should be built once, together. Under the literal reading they reduce to routing the radius through one variable. | The operator adds `altitude_m` (a Part 107 test at or below 400 ft changes the grid and puts the Terrace Point transit inside Zone 1's 1,000 ft floor) and `battery_reserve_pct` (a conservative first flight). | Split, per Q18 |
 | F-4 | **Not required.** The fence and standoff use the grid's geometry, not its line count. But the "outside the snapshot's box" note is needed now, because F-1 already allows any centre and launch. | The operator wants a requested box or line count, so the first test grid is small, not a battery-filling 13 lines. | 2 of 3 |
 | F-5 | **Not required.** The maps follow whatever orientation it gives. | Not required. | Unanimous |
@@ -2485,7 +2775,7 @@ script-only dependency.
 | WP | Builds | Needs | Waits on |
 |---|---|---|---|
 | M-0 | **The maps' backbone, with no new data.** The route drawn from the plan's flown path at true altitudes (`absolute`, MSL, as the `.plan`'s frame 0), with the climb orbit as a ring or helix. KML folders, each waypoint labelled with its QGC item number, a labelled description, and the pilot notes in the KML balloon and on the PNG. PNG fixes: aspect from the plan's own latitude, plain longitude ticks, a scale bar, a readable title. | — | — |
-| F-2a | Per-class flown geometry and phase items, and `plan.flown_path`, split from `waypoints`, which stays the source of the mission items. Provisional PX4 VTOL and hexacopter profiles, labelled PROVISIONAL; the orbit radius from the profile. | M-0 | Not the real numbers |
+| F-2a | ✅ **Built with F-2, 2026-12-10.** Per-class flown geometry and phase items, and `plan.flown_path`, split from `waypoints`, which stays the source of the mission items. Provisional PX4 VTOL and hexacopter profiles, labelled PROVISIONAL; the orbit radius from the profile. | M-0 | Not the real numbers |
 | M-1 | **The contract.** A read-only `PermissionArea`: kind, the permission it needs, floor and ceiling each with its datum (MSL, AGL or surface), polygon, source and edition. Plan fields: `flown_path`, `geofence`, `map_layers` and the standoff result. Constants `STANDOFF_m` = 463 and `GEOFENCE_MARGIN_m` = 250, and the note templates. The `.plan`'s fence comes from the QGC constant `_QGC_GEOFENCE` (`constants.py:537-542`); the user granted permission to change it and to add QGC's polygon version 1, 2026-12-10). | — | — |
 | M-2 | **The data and `src/layers.py`,** a leaf importing `constants`, `objects`, shapely and requests. A bundled snapshot beside `src/` with an `editions.json` (dates, sources, box, sha256): FAA Class B, C, D and E2–E4, the UAS Facility Map cells, the NROZs from `Regulated zones.kmz` (Q14), and CUSP-derived polygons. The refresh script (`scripts/`, never imported) queries, clips, simplifies and stamps editions, commits only small precomputed results (not CUSP's 10.9 MB), and refreshes only on a content change. Staleness is judged against the flight date, not the run date. The outside-the-box note. State Parks fetched live with a `None` fallback, like `weather.py`. | M-1 | — (Q15, Q18, Q20 answered) |
 | M-3 | **Geometry and the validator.** Metric helpers in `geo` (a local azimuthal-equidistant projection; buffers and distances in metres, never degrees). The fence builder: the union of the pads, orbit, transit corridors and grid buffered by 250 m, simplified outward only, written as one exterior ring of at most 63 vertices counting the breach-return point, then re-checked for home and every item. `validator.py`'s first code: `standoff_breaches(flown_parts, scope, targets, distance_m)`, with the scope (NROZs or the whole box) and the targets (large rocks and islands, with or without the mainland) as data, so Q18 never changes its code; and the area-crossing report against each area's floor, ceiling and datum. The validator re-derives its answers; it never reads back what planner stored. | M-1 | — |
@@ -2493,7 +2783,7 @@ script-only dependency.
 | M-5 | **The writers.** KML: one folder per layer (an empty layer is still a folder, e.g. "Restricted Areas: none in the snapshot box"), with edition dates in the folder names and "EXPIRED" when stale. Volumes by datum: NROZ to 1,000 ft AGL as `relativeToGround`; Class C, D and E pieces as MSL `absolute`, using `extrude` for surface floors and explicit walls for shelves. The standoff line dashed, and the fence as a translucent wall with no ceiling (PX4 enforces none from the `.plan`). A legend with CSP's attribution, "not for legal boundary determination", and a "NOT SHOWN: TFRs, NOTAMs, Warning Areas, National Parks, refuges — check before flight" line. PNG: coastline, filled areas, standoff line, fence and limit labels. The `.plan`'s `geoFence` from `plan.geofence`, as `[lat, lon]` (shapely is x=lon). | M-4 | — |
 | M-6 | **Tests and acceptance.** Synthetic land and NROZ scopes, so Q15, Q18 and Q20 don't move the tests. Fence properties over a sweep (default, boats 2 km and 1 km north of M1, a launch at M1, winds 0–15 m/s): one polygon, valid on the written ring, at most 63 vertices, home and every item inside by the margin. The literal 64 from PX4's source, never a constant. Tier 5 against a QGC-written fence (a new reference file and `.gitignore` exception, per the J-7 rule). State Parks stubbed, never a fixture copied from CSP. CLI ≡ config kept, and a test that the staleness note fires. QGC round trip with the fence, PX4 SITL upload and arm, and the S3 baseline re-recorded once. | M-5 | — (Q15, Q18 settled; M1 = KMZ coordinates, decision 6) |
 
-- **Can start now, in parallel:** M-0, F-2a, M-1 (QGC-constant permission granted
+- **Can start now, in parallel:** M-0, F-2a (✅ built with F-2, 2026-12-10), M-1 (QGC-constant permission granted
   2026-12-10), M-3, and M-2's FAA, CUSP and NROZ parts.
 - **After F-M:** the rest of F-2 (real profiles), the rest of F-3, then F-4, F-5, F-6
   (consuming M-1 and M-3) and F-7.
@@ -2605,7 +2895,7 @@ script-only dependency.
   maps' area model.
 - **The test-flight map** additionally needs all of F-2 (real airframe numbers and PX4
   parameters), and F-3's altitude and reserve.
-- **Start now:** M-0, F-2a, M-1, M-3 and M-2's unblocked data.
+- **Start now:** M-0, F-2a (✅ built with F-2, 2026-12-10), M-1, M-3 and M-2's unblocked data.
 - **Q15, Q18, Q19 and Q20 are answered** (2026-12-09/10), so the standoff's real answers
   and the baselines are no longer held back. (Q14 was settled after the council:
   `Regulated zones.kmz`.)
@@ -2718,13 +3008,16 @@ source disagree, the source is right.
     or a cap on Strat 1 the user chooses, has to land with or before F-1. **Decided
     2026-11-06:** the 120° cap, which lands with F-1.
 
-### G. Aircraft configurability (TAKEN INTO STEP F, 2026-11-06)
-**Step F builds this now** (F-2): named aircraft profiles, the multirotor branch and
-per-vehicle phases, for a PX4 VTOL and a hexacopter. What follows is the scoping it came from.
+### G. Aircraft configurability (TAKEN INTO STEP F, 2026-11-06; BUILT IN F-2, 2026-12-10)
+**✅ Built in F-2 (2026-12-10):** named aircraft profiles (JSON files, built-in or the user's
+own by path), the multirotor branch and per-vehicle phases, for a PX4 VTOL and a hexacopter,
+whose built-in profiles are PROVISIONAL until their real numbers arrive. See
+[F-2, as built](#f-2-as-built-2026-12-10). What follows is the scoping it came from, kept as history.
 Per constraint 3. Fixed-wing, quadcopter, or hexacopter, with every fixed-wing performance
 constant user-settable rather than hard-coded to the BlackSwift S3 (the S2 until K-3).
 - `objects.Aircraft` is already a general constructor — the hard-coding lives in
-  `planner._BlackSwift_S3`, a module-level singleton built from `BLACKSWIFT_S3_*` constants (the S2's `_Black_Swift` until K-3).
+  `planner._BlackSwift_S3`, a module-level singleton built from `BLACKSWIFT_S3_*` constants (the S2's `_Black_Swift` until K-3;
+  since F-2, from `profiles/aircraft/blackswift_s3.json`, and only `plan_default_mission` uses it).
   That singleton is what has to go. J-4 already removed the *reach-ins* to it from inside
   `build_candidate_plan`, so the function now works from its parameters — deleting the
   singleton is a smaller job than it was.
@@ -2913,7 +3206,7 @@ gate — read it as history. What remains for E:
   E's legality checks; design settled 2026-11-06), **C-2 re-scoped** (wind reporting),
   **D** (sun/cloud ranking).
 - Many constants still carry `V1_` prefixes but hold V2 values (e.g.
-  `V1_DEFAULT_SENSOR_OFF_NADIR_deg` is 30, the V2C angle). The prefix records where the
+  `V1_DEFAULT_AIRCRAFT_ALTITUDE_m` is 609.6, the V2C altitude). The prefix records where the
   constant was introduced, not which version's value it holds — don't infer currency from it.
   **Roadmap letters work the same way** — they record scoping order, not build order.
 - **When a doc and a measurement disagree, measure.** Several numbers in these docs

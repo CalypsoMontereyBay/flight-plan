@@ -130,11 +130,24 @@ def route_duration_min(total_route_distance_m: float, total_lines, aircraft: Air
 
     # time spent flying in a turn
     # total number of turns is N-lines - 1
-    turn_seconds = (total_lines - 1) * aircraft.vehicle_turn_penalty
+    turn_seconds = (total_lines - 1) * line_change_penalty_s(aircraft)
 
     duration_min = (cruise_seconds + turn_seconds) / SECONDS_PER_MINUTE
 
     return duration_min
+
+
+def line_change_penalty_s(aircraft: Aircraft):
+    """
+    The time one change of line costs beyond flying its distance at cruise, in seconds. A
+    vehicle that banks through its turns carries its own turn penalty; a multirotor stops at
+    each of the change's two corners (F-2), so it pays two of multirotor_corner_penalty_s.
+    """
+
+    if isinstance(aircraft, Vehicle) and aircraft.is_multirotor:
+        return 2 * multirotor_corner_penalty_s(aircraft)
+
+    return aircraft.vehicle_turn_penalty
 
 
 def battery_margin_min(aircraft: Aircraft, estimated_duration_min: float):
@@ -466,13 +479,56 @@ def cruise_distance_m(aircraft: Aircraft, duration_min):
     return (duration_min * SECONDS_PER_MINUTE * aircraft.vehicle_cruise_speed)
 
 
-def descent_overrun_min(aircraft: Aircraft, descent_height_m, approach_m):
+def descent_overrun_min(aircraft: Aircraft, descent_height_m, approach_m, vertical_m=0):
     """
     Minutes of descent the approach is too short to hold: the descent's duration less the
     time the approach takes at cruise, never below 0. The aircraft loses the rest before
     it transitions over the pad, and that time is spent on top of the route.
+
+    vertical_m (F-2) is the last part of the descent, which no approach can hold: a
+    multirotor's from its low waypoint, 10 m over the land point, to the ground. Its
+    duration is always added; the approach holds only the descent above it.
     """
 
-    approach_min = approach_m / aircraft.vehicle_cruise_speed / SECONDS_PER_MINUTE
+    if not 0 <= vertical_m <= descent_height_m:
+        raise ValueError("vertical_m must be at least 0 and no more than descent_height_m")
 
-    return max(0.0, descent_duration_min(aircraft, descent_height_m) - approach_min)
+    approach_min = approach_m / aircraft.vehicle_cruise_speed / SECONDS_PER_MINUTE
+    along_approach_min = descent_duration_min(aircraft, descent_height_m - vertical_m)
+
+    return max(0.0, along_approach_min - approach_min) + descent_duration_min(aircraft, vertical_m)
+
+
+"""
+Multirotor corners (Step F-2, 2026-12) -- a multirotor does not bank through a turn; PX4
+slows it into each corner and accelerates it out. Until the simulator shows its real corner
+speed, the engine assumes a FULL STOP at every corner (the user, Q7, 2026-12-10): it is the
+conservative case, and it needs no PX4 tuning value the profile doesn't carry.
+=============================================================================================
+"""
+
+
+def multirotor_inset_m(vehicle: Vehicle):
+    """
+    A multirotor's collection inset, in meters: the distance it takes to accelerate from a
+    standstill at the corner back to cruise, V^2 / 2a. 16.7 m at 10 m/s and 3 m/s^2.
+    """
+
+    return (vehicle.vehicle_cruise_speed ** 2) / (2 * _acceleration_ms2(vehicle))
+
+
+def multirotor_corner_penalty_s(vehicle: Vehicle):
+    """
+    The time one full-stop corner costs beyond flying the same distance at cruise, in
+    seconds. Braking and accelerating each take V / a and cover V^2 / 2a, so the corner takes
+    2V / a over a distance flown at cruise in V / a: the penalty is V / a. 3.3 s at 10 m/s and
+    3 m/s^2.
+    """
+
+    return vehicle.vehicle_cruise_speed / _acceleration_ms2(vehicle)
+
+
+def _acceleration_ms2(vehicle: Vehicle):
+    if vehicle.horizontal_acceleration_ms2 is None:
+        raise ValueError("Only a multirotor, which has a horizontal acceleration, has corners like this.")
+    return vehicle.horizontal_acceleration_ms2

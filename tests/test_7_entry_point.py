@@ -153,7 +153,12 @@ def test_json_is_one_object_with_the_plan_and_its_files(tmp_path, monkeypatch, c
     assert all(Path(path).is_file() for path in out["files"].values())
     plan_document = json.loads(Path(out["files"]["plan"]).read_text())
     figures = out["plan"]
-    assert figures["lines"] * 7 + 2 == len(plan_document["mission"]["items"])
+    # One camera pair per line (MAV_CMD 206), and the S3's F-2 phases: VTOL takeoff (84),
+    # loiter-to-altitude (31) and, at the end, VTOL land (85).
+    commands = [item["command"] for item in plan_document["mission"]["items"]]
+    assert commands.count(206) == 2 * figures["lines"]
+    assert commands[:2] == [84, 31] and commands[-1] == 85
+    assert figures["aircraft"] == {"name": "BlackSwift S3", "vehicle_type": 21, "provisional": False}
     assert figures["when"] == {"local": "2026-02-15 08:30", "timezone": "America/Los_Angeles", "utc": "2026-02-15T16:30:00Z"}
     assert figures["duration_min"] == pytest.approx(figures["grid"]["duration_min"] + figures["transit"]["duration_min"])
     assert figures["forecast_wind"] is None
@@ -326,7 +331,8 @@ def test_geometry_the_aircraft_cant_fly_is_refused(tmp_path, monkeypatch, capsys
     # A pad beside line 1's first turn would put the turn inside the climb orbit.
     boat = P.plan_mission(S.resolve({"aircraft": "blackswift_s3", "launch": "36.768,-122.02,16"},
                                     {setting.key: None for setting in S.SETTINGS}))
-    corner = boat.waypoints[1]
+    assert boat.grid_waypoints is not None
+    corner = boat.grid_waypoints[0]
     beside = G.destination_point(corner, 0, 800)
     out = _refused(["--aircraft", "blackswift_s3", f"--launch={beside.y},{beside.x},2"], tmp_path, capsys)
     (reason,) = out["reasons"]
@@ -389,3 +395,83 @@ def test_an_engine_error_while_writing_leaves_no_files(tmp_path, monkeypatch, ca
     code, out, _ = _run(_flags({**GIVEN, "out_dir": str(out_dir)}) + ["--json"], capsys)
     assert code == 2 and out["status"] == "error"
     assert _files_in(out_dir) == []
+
+
+"""
+STEP F-2: AIRCRAFT PROFILES ON THE COMMAND LINE
+"""
+
+
+def test_an_aircraft_profile_file_plans_and_its_rerun_checks_it(tmp_path, monkeypatch, capsys):
+    # A user's own profile is a path, taken from the working directory (F-2). The settings file
+    # records it by reference and fingerprint only, re-makes the same .plan, and refuses once
+    # the profile file changes, because the same settings would no longer make the same plan.
+    monkeypatch.chdir(tmp_path)
+    profile = json.loads((profiles.BUILT_IN_AIRCRAFT_DIR / "px4_hexacopter_provisional.json").read_text())
+    profile.update({"name": "Our hexacopter", "provisional": False})
+    Path("our_hexa.json").write_text(json.dumps(profile))
+
+    code, out, _ = _run(["--aircraft", "our_hexa.json", "--launch", "36.768,-122.02,2",
+                         "--out-dir", "first", "--json"], capsys)
+    assert code == 0
+    assert out["plan"]["aircraft"] == {"name": "Our hexacopter", "vehicle_type": 13, "provisional": False}
+    assert out["plan"]["climb_orbit"] is None
+    assert not any("PROVISIONAL" in note for note in out["pilot_notes"])
+
+    written = json.loads(Path(out["files"]["settings"]).read_text())
+    assert written["aircraft"] == "our_hexa.json"
+    record = written["resolved"]["profiles"]["aircraft"]
+    assert set(record) == {"ref", "name", "sha256"} and record["ref"] == "our_hexa.json"
+    assert "cruise_speed_ms" not in json.dumps(written)
+
+    code, again, _ = _run(["--mission", out["files"]["settings"], "--out-dir", "second", "--json"], capsys)
+    assert code == 0
+    assert Path(again["files"]["plan"]).read_bytes() == Path(out["files"]["plan"]).read_bytes()
+
+    profile["cruise_speed_ms"] = 9
+    Path("our_hexa.json").write_text(json.dumps(profile))
+    out = _refused(["--mission", out["files"]["settings"]], tmp_path, capsys)
+    (reason,) = out["reasons"]
+    assert (reason["rule"], reason["setting"]) == ("invalid_input", "aircraft")
+
+
+def test_a_hexacopter_cannot_reach_m1_from_terrace_point(tmp_path, capsys):
+    # 30 min at 10 m/s, less the reserve, is far short of the ~45 km round trip to M1: the
+    # battery refusal, as CLAUDE.md records (a hexacopter's test plan needs a boat).
+    out = _refused(["--aircraft", "px4_hexacopter_provisional"], tmp_path, capsys)
+    (reason,) = out["reasons"]
+    assert reason["rule"] == "battery"
+
+
+def test_the_summary_names_a_provisional_aircraft(tmp_path, capsys):
+    # The human summary says which aircraft the plan is for, and marks a stand-in; its first
+    # RPIC note says the profile is provisional (F-2).
+    code, text, _ = _run(["--aircraft", "px4_vtol_provisional", "--out-dir", str(tmp_path / "out")], capsys)
+    assert code == 0
+    assert "Aircraft: PX4 VTOL (PROVISIONAL) (FixedRotor VTOL, MAVLink 22)\n" in text
+    notes = [line for line in text.splitlines() if line.startswith("RPIC NOTE: ")]
+    assert "is PROVISIONAL" in notes[0] and any("TRIG_MODE=4" in note for note in notes)
+
+
+def test_a_users_provisional_profile_is_marked_in_the_summary_and_json(tmp_path, monkeypatch, capsys):
+    # F02, F04: a user's profile marked provisional, whose name doesn't say so, gets the
+    # summary's marker; --json says provisional for a built-in stand-in.
+    monkeypatch.chdir(tmp_path)
+    profile = json.loads((profiles.BUILT_IN_AIRCRAFT_DIR / "px4_vtol_provisional.json").read_text())
+    profile["name"] = "Our VTOL"
+    Path("our_vtol.json").write_text(json.dumps(profile))
+    code, text, _ = _run(["--aircraft", "our_vtol.json", "--out-dir", "human"], capsys)
+    assert code == 0
+    assert "Aircraft: Our VTOL (FixedRotor VTOL, MAVLink 22) -- PROVISIONAL\n" in text
+
+    code, out, _ = _run(["--aircraft", "px4_vtol_provisional", "--out-dir", "json", "--json"], capsys)
+    assert code == 0
+    assert out["plan"]["aircraft"] == {"name": "PX4 VTOL (PROVISIONAL)", "vehicle_type": 22, "provisional": True}
+
+
+def test_the_summary_says_a_multirotor_climbs_vertically(tmp_path, capsys):
+    # F05: a multirotor has no climb orbit; the summary says how it climbs instead.
+    code, text, _ = _run(["--aircraft", "px4_hexacopter_provisional", "--launch", "36.768,-122.02,2",
+                          "--out-dir", str(tmp_path / "out")], capsys)
+    assert code == 0
+    assert "Climb Orbit: none: it climbs vertically over the pad to 609.6 m\n" in text

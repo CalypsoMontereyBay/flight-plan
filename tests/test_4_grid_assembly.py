@@ -60,7 +60,8 @@ def test_assembled_grid_invariants():
     plan = P.plan_default_mission("t2")
     N = plan.total_lines
     assert N is not None                       # a built plan always has its metrics populated
-    grid_wps = plan.waypoints[1:-1]            # strip launch (0) and land (-1)
+    grid_wps = plan.grid_waypoints             # the grid alone, without the phase waypoints (F-2)
+    assert grid_wps is not None
 
     assert len(grid_wps) == CONST.V1_POINTS_PER_LINE * N   # 5 points per line
     assert N % 2 == 1                                      # odd -> center line through M1
@@ -139,6 +140,16 @@ def _mission_request_launching_from(launch_point_lat, launch_point_long,
         notes="transit fit probe",
         climb_waypoint=climb_waypoint,
     )
+
+
+def _distance_from_the_pad(plan):
+    # The distance along the plan's own waypoints, starting at the pad: a VTOL's first
+    # waypoint is its takeoff point, its transition distance out (F-2); anything else's is
+    # the pad itself.
+    wps = plan.waypoints
+    if wps[0] is not plan.launch_waypoint:
+        wps = [plan.launch_waypoint] + wps
+    return sum(G.distance_between(a.point, b.point) for a, b in zip(wps, wps[1:]))
 
 
 def test_transit_seed_retry_converges():
@@ -297,8 +308,9 @@ def test_flight_splits_into_grid_and_transit():
         # and the flight is the route actually handed downstream, waypoint to waypoint. Line
         # 1's lead-in (Strat 1) is flown but sits outside geo's grid, so leaving it out of the
         # transit would still split cleanly and would fail only here.
-        wps = plan.waypoints
-        flown_m = sum(G.distance_between(a.point, b.point) for a, b in zip(wps, wps[1:]))
+        # Since F-2 a VTOL's first waypoint is its takeoff point, its transition distance off
+        # the pad, so the walk starts at the pad itself.
+        flown_m = _distance_from_the_pad(plan)
         assert flown_m == pytest.approx(flight_m, abs=1.0)
 
         # the durations split the total
@@ -428,7 +440,35 @@ def _s3_with(climb_rate_ms=None, descent_rate_ms=None, waypoint_lookahead_s=None
         hover_speed_ms=s3.hover_speed_ms,
         transition_height_agl_m=s3.transition_height_agl_m,
         waypoint_lookahead_s=waypoint_lookahead_s or s3.waypoint_lookahead_s,
+        takeoff_transition_distance_m=s3.takeoff_transition_distance_m,
+        climb_orbit_radius_m=s3.climb_orbit_radius_m,
+        operator_handoffs=s3.operator_handoffs,
     )
+
+
+def _approach_leg_m(plan):
+    # The leg the descent is flown along (F-2): from the last grid waypoint to the low
+    # waypoint, or to the land point for a vehicle with none.
+    grid = plan.grid_waypoints
+    assert grid is not None
+    end = plan.low_waypoint if plan.low_waypoint is not None else plan.land_waypoint
+    return G.distance_between(grid[-1], end)
+
+
+def _homeward_m(plan):
+    # The distance flown home along the plan's own waypoints, from the last grid waypoint.
+    wps = plan.waypoints
+    home = wps[wps.index(plan.grid_waypoints[-1]):]
+    return sum(G.distance_between(a, b) for a, b in zip(home, home[1:]))
+
+
+def _climb_centre_m(plan):
+    # Where the default climb orbit's centre sits (F-2, the user's Q4): one radius plus the
+    # pad clearance, or one radius past the VTOL's takeoff transition point, whichever is
+    # further. For the S3, max(500 + 100, 300 + 500) = 800 m.
+    radius_m = plan.climb_orbit_radius_m
+    return max(radius_m + CONST.CLIMB_ORBIT_PAD_CLEARANCE_m,
+               (plan.aircraft.takeoff_transition_distance_m or 0) + radius_m)
 
 
 def test_takeoff_and_landing_phases_are_paid_for():
@@ -444,7 +484,6 @@ def test_takeoff_and_landing_phases_are_paid_for():
 
     for plan in (shore, boat):
         aircraft = plan.aircraft
-        wps = plan.waypoints
         n = plan.total_lines
         flight_m = plan.total_flight_distance
         usable_m = plan.usable_endurance_distance_m
@@ -459,8 +498,9 @@ def test_takeoff_and_landing_phases_are_paid_for():
         assert plan.climb_duration_min == pytest.approx(A.climb_duration_min(aircraft, climb_m))
         assert plan.descent_duration_min == pytest.approx(A.descent_duration_min(aircraft, descent_m))
 
-        # the descent's overrun is what the plan's own approach leg can't hold
-        approach_m = G.distance_between(wps[-2], wps[-1])
+        # the descent's overrun is what the plan's own approach leg can't hold. Since F-2 the
+        # descent ends at the low waypoint, so the leg runs from the last grid waypoint to it.
+        approach_m = _approach_leg_m(plan)
         assert plan.descent_overrun_min == pytest.approx(
             A.descent_overrun_min(aircraft, descent_m, approach_m)
         )
@@ -469,7 +509,9 @@ def test_takeoff_and_landing_phases_are_paid_for():
         overrun_min = plan.descent_overrun_min
         handoff_min = plan.handoff_reserve_min
         assert climb_min is not None and overrun_min is not None and handoff_min is not None
-        assert handoff_min == pytest.approx(2 * CONST.OPERATOR_HANDOFF_RESERVE_min)
+        # one reserve per hand-off in the aircraft's profile: the S3 has two (F-2)
+        assert aircraft.operator_handoffs == 2
+        assert handoff_min == pytest.approx(aircraft.operator_handoffs * CONST.OPERATOR_HANDOFF_RESERVE_min)
         assert phase_min == pytest.approx(climb_min + overrun_min + handoff_min)
 
         # the duration is the route at cruise plus the phases, and the battery pays for both
@@ -494,9 +536,26 @@ def test_slower_climbs_never_give_more_lines():
     assert lines[-1] < lines[0]
 
 
+def test_a_top_of_descent_the_vehicle_would_skip_is_left_out():
+    # F-2's top of descent sits one descent distance before the low waypoint. A descent of
+    # 100 m/s puts it ~123 m out, inside the S3's 126 m capture distance, where the S3 would
+    # skip it. It is left out (found by the F-2 test work), the descent starts at the last
+    # grid waypoint, the long leg holds it, and the plan is made, not refused.
+    plan = _plan_flown_by(_s3_with(climb_rate_ms=100, descent_rate_ms=100))
+    assert plan.top_of_descent_waypoint is None and plan.low_waypoint is not None
+    assert plan.descent_overrun_min == 0
+    capture_m = A.waypoint_capture_distance_m(plan.aircraft)
+    assert capture_m is not None
+    legs = list(zip(plan.waypoints[1:], plan.waypoints[2:]))
+    assert all(G.distance_between(a, b) >= capture_m for a, b in legs)
+
+    # At the S3's own rate the top of descent is kilometres out, and stays.
+    assert P.plan_default_mission("tod").top_of_descent_waypoint is not None
+
+
 def _geo_first_turn(plan):
     # Line 1's first turn as geo placed it, before Strat 1 moved it back along line 1.
-    turn, collect_start = plan.waypoints[1], plan.waypoints[2]
+    turn, collect_start = plan.grid_waypoints[0], plan.grid_waypoints[1]
     return G.destination_point(
         collect_start.point,
         G.bearing_between(collect_start, turn),
@@ -505,14 +564,18 @@ def _geo_first_turn(plan):
 
 
 def test_climb_point_sits_on_the_departure_bearing_clear_of_the_pad():
-    # By default the climb orbit is centred on the departure bearing, one radius plus the
-    # pad clearance out, toward line 1's first turn as geo placed it. Since F-1 (WP-4) it is
-    # placed before Strat 1 moves that turn, and the turn onto line 1 is measured from it.
+    # By default the climb orbit is centred on the departure bearing, toward line 1's first
+    # turn as geo placed it: one radius plus the pad clearance out, or one radius past the
+    # VTOL's takeoff transition point when that is further (F-2, Q4; 800 m for the S3).
+    # Since F-1 (WP-4) it is placed before Strat 1 moves that turn, and the turn onto line 1
+    # is measured from it.
     plan = P.plan_default_mission("climb_point")
     climb = plan.climb_waypoint
     radius_m = plan.climb_orbit_radius_m
     angle = plan.entry_arrival_angle_deg
-    pad = plan.waypoints[0]
+    pad = plan.launch_waypoint
+    grid = plan.grid_waypoints
+    assert grid is not None
     assert climb is not None and radius_m is not None and angle is not None
     geo_turn = _geo_first_turn(plan)
 
@@ -525,14 +588,13 @@ def test_climb_point_sits_on_the_departure_bearing_clear_of_the_pad():
 
     # the arrival onto line 1 is the turn from the climb point onto the line, at geo's corner
     assert P._angular_distance(
-        G.bearing_between(climb, geo_turn), G.bearing_between(geo_turn, plan.waypoints[2])
+        G.bearing_between(climb, geo_turn), G.bearing_between(geo_turn, grid[1])
     ) == pytest.approx(angle, abs=1e-6)
 
-    # and the whole orbit clears the pad
-    assert G.distance_between(pad, climb) == pytest.approx(
-        radius_m + CONST.CLIMB_ORBIT_PAD_CLEARANCE_m, abs=0.01
-    )
-    assert G.distance_between(pad, climb) > radius_m
+    # and the whole orbit clears the pad, and starts no nearer than the takeoff point
+    assert G.distance_between(pad, climb) == pytest.approx(_climb_centre_m(plan), abs=0.01)
+    assert _climb_centre_m(plan) == 800
+    assert G.distance_between(pad, climb) - radius_m >= CONST.CLIMB_ORBIT_PAD_CLEARANCE_m
 
     # A climb point the request gives is used as given, off the default's axis. The
     # outbound transit runs through it, the aircraft departs toward it, and line 1's entry
@@ -542,14 +604,16 @@ def test_climb_point_sits_on_the_departure_bearing_clear_of_the_pad():
     given_point = G.destination_point(pad, 200, 3000)
     given = objects.Waypoint(
         "WP_CLIMB", given_point.y, given_point.x, CONST.V1_DEFAULT_AIRCRAFT_ALTITUDE_m,
-        CONST.BLACKSWIFT_S3_CRUISE_SPEED_ms, CONST.WAYPOINT_ACTION_CLIMB_ORBIT,
+        P._BlackSwift_S3.vehicle_cruise_speed, CONST.WAYPOINT_ACTION_CLIMB_ORBIT,
         "given climb", "Given-Climb",
     )
     request = _mission_request_launching_from(
         CONST.V1_LAUNCH_POINT_LAT, CONST.V1_LAUNCH_POINT_LONG, climb_waypoint=given
     )
     given_plan = _plan_flown_by(P._BlackSwift_S3, request, "given_climb")
-    wps = given_plan.waypoints
+    given_pad = given_plan.launch_waypoint
+    given_grid = given_plan.grid_waypoints
+    assert given_grid is not None
     angle = given_plan.entry_arrival_angle_deg
     assert given_plan.climb_waypoint is given
     assert given_plan.entry_pushback_m is not None and angle is not None
@@ -566,15 +630,21 @@ def test_climb_point_sits_on_the_departure_bearing_clear_of_the_pad():
     assert given_plan.fit_passes == 1
     assert given_plan.grid_budget_m == pytest.approx(given_plan.usable_endurance_distance_m - seed_m - phase_m)
 
-    outbound_m = (G.distance_between(wps[0], given) + G.distance_between(given, wps[1])
+    outbound_m = (G.distance_between(given_pad, given) + G.distance_between(given, given_grid[0])
                   + given_plan.entry_pushback_m)
-    assert given_plan.transit_distance_m == pytest.approx(
-        outbound_m + G.distance_between(wps[-2], wps[-1])
-    )
-    assert given_plan.departure_bearing_deg == pytest.approx(G.bearing_between(wps[0], given))
+    assert given_plan.transit_distance_m == pytest.approx(outbound_m + _homeward_m(given_plan))
+    assert given_plan.departure_bearing_deg == pytest.approx(G.bearing_between(given_pad, given))
+
+    # the VTOL's takeoff point sits on the way to the given climb point, its transition
+    # distance out (F-2)
+    takeoff = given_plan.takeoff_waypoint
+    assert G.distance_between(given_pad, takeoff) == pytest.approx(300, abs=0.01)
+    assert P._angular_distance(
+        G.bearing_between(given_pad, takeoff), G.bearing_between(given_pad, given)
+    ) == pytest.approx(0, abs=1e-6)
 
     flown = P._angular_distance(
-        G.bearing_between(given, wps[1]), G.bearing_between(wps[1], wps[2])
+        G.bearing_between(given, given_grid[0]), G.bearing_between(given_grid[0], given_grid[1])
     )
     assert 0 <= flown - angle < 1
 
@@ -585,7 +655,9 @@ def test_no_leg_is_shorter_than_the_capture_distance():
     plan = P.plan_default_mission("legs")
     capture_m = A.waypoint_capture_distance_m(plan.aircraft)
     assert capture_m is not None
+    # Since F-2 every waypoint is off the pad: the S3's first is its takeoff point, 300 m out.
     wps = plan.waypoints
+    assert wps[0] is not plan.launch_waypoint
     assert min(G.distance_between(a, b) for a, b in zip(wps, wps[1:])) >= capture_m
 
     # A vehicle that captured 420 m early (a 10 s lookahead at 21 m/s) would skip the
@@ -604,11 +676,13 @@ def test_no_leg_is_shorter_than_the_capture_distance():
     # line 1's first turn, on the line's own axis, flies straight on (no Strat 1), so the
     # leg from it to the turn is 60 m, and is refused.
     geo_turn = _geo_first_turn(plan)
-    outward_deg = G.bearing_between(wps[2], geo_turn)
+    grid = plan.grid_waypoints
+    assert grid is not None
+    outward_deg = G.bearing_between(grid[1], geo_turn)
     behind = G.destination_point(geo_turn, outward_deg, 60)
     climb = objects.Waypoint(
         "WP_CLIMB", behind.y, behind.x, CONST.V1_DEFAULT_AIRCRAFT_ALTITUDE_m,
-        CONST.BLACKSWIFT_S3_CRUISE_SPEED_ms, CONST.WAYPOINT_ACTION_CLIMB_ORBIT, "climb", "Climb",
+        P._BlackSwift_S3.vehicle_cruise_speed, CONST.WAYPOINT_ACTION_CLIMB_ORBIT, "climb", "Climb",
     )
     request = _mission_request_launching_from(
         CONST.V1_LAUNCH_POINT_LAT, CONST.V1_LAUNCH_POINT_LONG, climb_waypoint=climb
@@ -621,40 +695,46 @@ def test_no_leg_is_shorter_than_the_capture_distance():
 
 
 def test_the_legs_checked_start_at_the_climb_point(monkeypatch):
-    # The takeoff from the pad isn't a leg the vehicle captures: it climbs, then flies to
-    # the climb point. So the check is handed the climb point and every waypoint after the
-    # pad, the legs actually flown, and never the pad itself. (A real pad that close to line
-    # 1 can't be built to show this: the pad's own position sizes the grid, and the corner
-    # moves away from it.)
+    # The takeoff from the pad isn't a leg the vehicle captures: it climbs, then flies on.
+    # So the check is handed every mission waypoint off the pad, the legs actually flown, and
+    # never the pad itself. Since F-2 a VTOL's first waypoint is its takeoff point 300 m out,
+    # so its leg to the climb point is checked too. (A real pad that close to line 1 can't
+    # be built to show this: the pad's own position sizes the grid, and the corner moves
+    # away from it.)
     handed = []
     monkeypatch.setattr(P, "_check_minimum_legs", lambda waypoints, capture_m: handed.append(waypoints))
     plan = P.plan_default_mission("legs_handed")
 
     (legs,) = handed
-    assert legs[0] is plan.climb_waypoint
-    assert legs[1:] == plan.waypoints[1:]
+    assert plan.launch_waypoint not in legs
+    assert legs[0] is plan.takeoff_waypoint and legs[1] is plan.climb_waypoint
+    assert legs == plan.waypoints
 
 
 # ---- Step F-1, WP-4: the item 11 fixes ------------------------------------------------
 
 
 def test_a_climb_orbit_holding_line_one_is_refused():
-    # The default climb orbit is centred one radius plus the pad clearance out from the pad,
-    # toward line 1's first turn. A pad nearer that turn than two radii plus the clearance
-    # (1,100 m for the S3's 500 m orbit) would put the turn inside the orbit, so the plan is
-    # refused, for now (the user, 2026-11-06), with both distances in the reason.
+    # The default climb orbit is centred toward line 1's first turn, max(r + 100, transition
+    # distance + r) out (F-2, Q4). A pad nearer that turn than the orbit's far edge, one
+    # radius further, would put the turn inside the orbit, so the plan is refused, for now
+    # (the user, 2026-11-06), with both distances in the reason. For a 500 m orbit with no
+    # transition distance the edge is 600 + 500 = 1,100 m; for the S3, which transitions
+    # 300 m out, it is 800 + 500 = 1,300 m.
     import objects
 
-    assert 2 * CONST.CLIMB_ORBIT_RADIUS_m + CONST.CLIMB_ORBIT_PAD_CLEARANCE_m == 1100
+    radius_m = P._BlackSwift_S3.climb_orbit_radius_m
+    transition_m = P._BlackSwift_S3.takeoff_transition_distance_m
+    assert (radius_m, transition_m) == (500, 300)
     pad = objects.Waypoint(
         "WP000", CONST.M1_MOORING_LAT + 0.018, CONST.M1_MOORING_LONG,
-        CONST.V1_DEFAULT_AIRCRAFT_ALTITUDE_m, CONST.BLACKSWIFT_S3_CRUISE_SPEED_ms,
+        CONST.V1_DEFAULT_AIRCRAFT_ALTITUDE_m, P._BlackSwift_S3.vehicle_cruise_speed,
         CONST.WAYPOINT_ACTION_LAUNCH, "launch", "Test-Launch",
     )
 
-    def check(distance_m, radius_m=CONST.CLIMB_ORBIT_RADIUS_m):
+    def check(distance_m, radius_m=radius_m, transition_m=None):
         turn = G.destination_point(pad.point, 90, distance_m)
-        P._check_climb_orbit_clears_line_one(pad, turn, radius_m)
+        P._check_climb_orbit_clears_line_one(pad, turn, radius_m, transition_m)
 
     with pytest.raises(objects.PlanRefused) as refused:
         check(800)
@@ -670,6 +750,14 @@ def test_a_climb_orbit_holding_line_one_is_refused():
         check(1099)
     check(800, radius_m=300)
 
+    # A transition distance shorter than the clearance changes nothing; one longer moves
+    # the far edge out with it.
+    check(1100.01, transition_m=100)
+    with pytest.raises(objects.PlanRefused) as refused:
+        check(1299, transition_m=transition_m)
+    assert refused.value.reasons[0].detail["needed_m"] == 1300
+    check(1300.01, transition_m=transition_m)
+
     # And the planner refuses it. A pad 800 m north of the boat plan's line 1 corner sits
     # beside the grid, so whatever grid its own budget buys, line 1's first turn is too close.
     boat = _plan_flown_by(P._BlackSwift_S3, _mission_request_launching_from(
@@ -679,20 +767,20 @@ def test_a_climb_orbit_holding_line_one_is_refused():
         _plan_flown_by(P._BlackSwift_S3, _mission_request_launching_from(beside.y, beside.x), "beside")
     (reason,) = refused.value.reasons
     assert (reason.rule, reason.setting) == ("geometry", "launch")
-    assert reason.detail["distance_m"] < reason.detail["needed_m"] == 1100
+    assert reason.detail["distance_m"] < reason.detail["needed_m"] == 1300
     assert f"{reason.detail['distance_m']:.0f} m" in reason.message
 
     # The check is for the default climb point only, for now: the same pad with a climb point
-    # the request gives 1.5 km off is built, though line 1's turn is nearer than 1,100 m.
+    # the request gives 1.5 km off is built, though line 1's turn is nearer than 1,300 m.
     off = G.destination_point(beside, 0, 1500)
     climb = objects.Waypoint(
         "WP_CLIMB", off.y, off.x, CONST.V1_DEFAULT_AIRCRAFT_ALTITUDE_m,
-        CONST.BLACKSWIFT_S3_CRUISE_SPEED_ms, CONST.WAYPOINT_ACTION_CLIMB_ORBIT, "climb", "Climb",
+        P._BlackSwift_S3.vehicle_cruise_speed, CONST.WAYPOINT_ACTION_CLIMB_ORBIT, "climb", "Climb",
     )
     given = _plan_flown_by(P._BlackSwift_S3, _mission_request_launching_from(
         beside.y, beside.x, climb_waypoint=climb), "beside_given_climb")
     assert given.climb_waypoint is climb
-    assert G.distance_between(given.waypoints[0], _geo_first_turn(given)) < 1100
+    assert G.distance_between(given.launch_waypoint, _geo_first_turn(given)) < 1300
 
 
 def test_the_orbit_check_looks_at_geos_turn_before_strat_one(monkeypatch):
@@ -702,9 +790,9 @@ def test_the_orbit_check_looks_at_geos_turn_before_strat_one(monkeypatch):
     handed = []
     check = P._check_climb_orbit_clears_line_one
 
-    def spy(launch_wp, line_one_turn, orbit_radius_m):
+    def spy(launch_wp, line_one_turn, *rest):
         handed.append(line_one_turn)
-        check(launch_wp, line_one_turn, orbit_radius_m)
+        check(launch_wp, line_one_turn, *rest)
 
     monkeypatch.setattr(P, "_check_climb_orbit_clears_line_one", spy)
     plan = P.plan_default_mission("orbit_check_spy")
@@ -744,7 +832,9 @@ def test_strat_one_is_capped_at_120_degrees_with_a_note():
     notes: list[str] = list(plan.pilot_notes)
     assert note in notes and f"{angle:.1f} deg" in note
     # after the weather notes, before the hand-offs and the final frame
-    handoff = CONST.PILOT_NOTE_HANDOFF.format(reserve_min=CONST.OPERATOR_HANDOFF_RESERVE_min)
+    handoff = CONST.PILOT_NOTE_HANDOFF.format(
+        count=2, times="times", reserve_min=CONST.OPERATOR_HANDOFF_RESERVE_min
+    )
     no_forecast = CONST.PILOT_NOTE_NO_FORECAST.format(horizon_days=CONST.NWS_FORECAST_HORIZON_days)
     assert notes.index(no_forecast) == notes.index(note) - 1
     assert notes.index(note) < notes.index(handoff) < notes.index(CONST.RPIC_NOTE_FINAL_FRAME)
@@ -865,7 +955,11 @@ def test_the_waypoints_come_from_the_sites():
 
     assert (request.launch_site.latitude, request.launch_site.longitude, request.launch_site.elevation_m) == (36.768, -122.020, 2)
     assert request.land_site.name == "terrace_point" and request.centre_site.name == "m1"
-    assert launch is plan.waypoints[0] and land is plan.waypoints[-1]
+    # The land is the route's last waypoint. The S3 is a VTOL, so its first is the takeoff
+    # point, its transition distance off the launch pad toward the climb point (F-2).
+    assert land is plan.waypoints[-1]
+    assert plan.waypoints[0] is plan.takeoff_waypoint and plan.takeoff_waypoint is not launch
+    assert G.distance_between(launch, plan.takeoff_waypoint) == pytest.approx(300, abs=0.01)
     assert (launch.latitude, launch.longitude) == (36.768, -122.020)
     assert (land.latitude, land.longitude) == (36.94840, -122.06538)
     assert (centre.latitude, centre.longitude) == (36.750, -122.020)
@@ -894,7 +988,7 @@ def test_a_boat_launch_climbs_and_descends_from_its_own_pads():
 
     assert plan.climb_duration_min == pytest.approx(A.climb_duration_min(plan.aircraft, plan.climb_height_m))
     assert plan.descent_duration_min == pytest.approx(A.descent_duration_min(plan.aircraft, plan.descent_height_m))
-    approach_m = G.distance_between(plan.waypoints[-2], plan.waypoints[-1])
+    approach_m = _approach_leg_m(plan)
     assert plan.descent_overrun_min == pytest.approx(
         A.descent_overrun_min(plan.aircraft, plan.descent_height_m, approach_m)
     )
@@ -904,7 +998,7 @@ def test_a_boat_launch_climbs_and_descends_from_its_own_pads():
     back = P.plan_mission(_settings({"land": BOAT_NEAR_M1}))
     assert back.climb_height_m is not None and back.descent_height_m is not None
     assert back.descent_height_m > back.climb_height_m
-    approach_m = G.distance_between(back.waypoints[-2], back.waypoints[-1])
+    approach_m = _approach_leg_m(back)
     assert back.descent_overrun_min is not None and back.descent_overrun_min > 0
     assert back.descent_overrun_min == pytest.approx(
         A.descent_overrun_min(back.aircraft, back.descent_height_m, approach_m)
