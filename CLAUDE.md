@@ -792,8 +792,39 @@ Read this before touching the grid, classification, or output code.
     `test_camera_items_match_qgcs_round_trip` (against `roundtrip_qgc.plan`, on the shore and
     boat plans) and `test_summary_carries_the_rpic_note`.
 
+- **DJI WPML KMZ writer (built 2026-12-10, on the user's request).** Every run now writes
+  a fifth artifact, `<name>_<stamp>.kmz`: DJI's WPML route file, a ZIP holding
+  `wpmz/template.kml` and `wpmz/waylines.wpml` under DJI's exact names, for DJI Pilot 2 /
+  FlightHub 2 / the Cloud API. `outputs.write_kmz` is a second **dialect layer** beside the
+  QGC one: it reads `_plan_items`' neutral item list (so the KMZ and the `.plan` can never
+  disagree about the mission), one `Placemark` per positional item with `wpml:index` from 0,
+  camera items folded into `actionGroup`s (`reachPoint` trigger, one `takePhoto` each;
+  `cam_off` writes nothing because WPML has no stop-photo action). Heights are
+  `relativeToStartPoint` (a nav item's AMSL altitude minus the launch site's elevation),
+  heading `followWayline`, turns `toPointAndPassWithContinuityCurvature` with
+  `useStraightLine`, and every speed is the plan's own `vehicle_cruise_speed`. The bytes
+  (both XML documents and the ZIP, fixed entry timestamps) are built before the file is
+  opened, so a re-run is byte-identical and a failure leaves nothing (WP-7's discipline).
+  **Namespaces are the `www.` forms** (`www.opengis.net/kml/2.2`, `www.dji.com/wpmz/1.0.2`):
+  DJI's pages have shown both, but its Cloud-API-Doc repo, the current tutorial pages and
+  every known-working route file use `www.`; the discrepancy is recorded in
+  `claude_prompts/research-dji-wpml.md`, which holds the research, the sources and every
+  mapping decision. ⚠️ **The drone/payload enums are placeholders** (DJI's M3E: 77/0 and 66)
+  because the engine's aircraft are PX4 vehicles; which DJI airframe a plan will fly on is
+  an open question for the user, and the constants (`WPML_DRONE_ENUM_VALUE`,
+  `WPML_PAYLOAD_ENUM_VALUE` in `constants.py`) are the one edit. Nothing DJI has been flown.
+  **Pinned by 9 tests** (`tests/test_6_outputs.py`, DJI-section) with the format facts as
+  literals from DJI's spec, never from `constants.py` (the J-7 house rule), plus the
+  entry-point tests' five-file assertions. Self-audited by breaking the writer 7 ways in a
+  scratch copy (shifted index, removed photo actions, WGS84 height mode, 6-decimal
+  coordinates, hard-coded speed, no de-elevation, renamed member); each break turned its
+  test red. The session's process wanted a separate test-audit and doc-verify agent per
+  package; no agent-spawning tool was available in that session, so one agent did the
+  recall and the builder self-audited with the mutation runs above — worth a second pair of
+  eyes at the next session.
+
 - **J-6 warning gate (cleared 2026-09-22; held when J-6 landed; re-run 2026-09-25,
-  2026-09-30, 2026-10-18, 2026-10-27 and 2026-11-03).** The console must stay quiet enough for J-6's new output to be read. That is
+  2026-09-30, 2026-10-18, 2026-10-27, 2026-11-03 and 2026-12-10).** The console must stay quiet enough for J-6's new output to be read. That is
   a **state to keep**, not a task that was done once. The 2026-09-30 re-run, after the RPIC
   note joined the summary: the entry point exits 0 with nothing on stderr under `-W error`
   on the default date, a live-forecast date and an out-of-forecast date; 94 tests pass under
@@ -819,7 +850,10 @@ Read this before touching the grid, classification, or output code.
   under `-W error`, pyright 0, and the entry point (with `--aircraft blackswift_s3`) exiting
   0 with nothing on stderr on 2026-01-01, 2026-12-11 and 2027-02-15, and in `--json` mode.
   At WP-10, after the WP-9 audit's fixes: 189 tests under `-W error`, pyright 0, and the
-  same three dates and `--json` clean.
+  same three dates and `--json` clean. After the DJI WPML KMZ writer (2026-12-10), which
+  added the summary's `KMZ ->` line and the fifth artifact: 198 tests under `-W error`,
+  pyright 0, and the entry point exiting 0 with nothing on stderr on 2026-01-01,
+  2026-12-11 and 2027-02-15, and in `--json` mode.
   - `simplekml`'s `codecs.open()` DeprecationWarning is **fixed at source**. `write_kml`
     writes `kml.kml()` itself with `open(..., encoding="utf-8", newline="")` instead of
     calling `kml.save()`. Verified byte-identical to `save()`.

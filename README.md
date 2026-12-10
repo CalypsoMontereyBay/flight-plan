@@ -35,12 +35,18 @@ to the sun** (to avoid sun glint), so the engine builds a lawnmower data collect
 > ones. The engine was built around a cross-track mount (135°, 40° off-nadir) through V1;
 > see the mounting note at the top of `src/geo.py` before changing any field-of-view math.
 
-The engine produces three artifacts per run:
+The engine produces five artifacts per run:
 
 - **`.kml`** — for visual review in QGroundControl, BlackSwift's FMS, or Google Earth.
 - **`.png`** — a quick visual reference (grid, route, launch/land/M1 markers, sun arrow, metrics).
 - **`.plan`** — a QGroundControl mission file (JSON) that QGC loads as a mission. None has
   been flown yet; see the warning box below.
+- **`.settings.json`** — the run's resolved settings, itself a valid mission file for a
+  re-run (Step F-1).
+- **`.kmz`** — a DJI WPML route file (`wpmz/template.kml` + `wpmz/waylines.wpml` in a ZIP)
+  for DJI Pilot 2, FlightHub 2 or the Cloud API. Nothing DJI has been flown yet, and the
+  drone/payload identity inside it is a placeholder (M3E) until an airframe is named; see
+  `claude_prompts/research-dji-wpml.md`.
 
 > **Note on KML + QGroundControl:** a KML in QGC is **visualization only** — it
 > does *not* import as a flyable mission with auto-generated headings. That is why the
@@ -66,7 +72,7 @@ with any QGC plan.
 > unbuilt on purpose on 2026-11-03, because the default aircraft may change. The engine
 > writes the `.plan` for every aircraft. See Step K in [`CLAUDE.md`](CLAUDE.md).
 
-A fourth artifact — a **PDF pilot-notes document** carrying the wind/crab/return numbers — is
+A sixth artifact — a **PDF pilot-notes document** carrying the wind/crab/return numbers — is
 planned, so that reporting stays out of the machine-readable outputs. Its
 first job is that landing recommendation, and **the engine already computes the input**:
 every plan carries the bearing it departs on (**176.3°** from Terrace Point) and the one it
@@ -146,8 +152,8 @@ python flight_plan_maker.py --aircraft blackswift_s3
 
 The aircraft is required (Step F-1); until F-2 adds aircraft profile files the only
 built-in is `blackswift_s3`. That single command runs the whole engine and writes a
-timestamped `.kml`, `.png`, QGroundControl `.plan` and `.settings.json`, all under one
-stamp, then prints a summary, e.g.:
+timestamped `.kml`, `.png`, QGroundControl `.plan`, `.settings.json` and DJI `.kmz`, all
+under one stamp, then prints a summary, e.g.:
 
 ```
 Settings (* = default):
@@ -179,6 +185,7 @@ KML -> ./CALYPSO_OUTPUT/V2 Plan_20261209-193634.kml
 PNG -> ./CALYPSO_OUTPUT/V2 Plan_20261209-193634.png
 PLAN -> ./CALYPSO_OUTPUT/V2 Plan_20261209-193634.plan
 SETTINGS -> ./CALYPSO_OUTPUT/V2 Plan_20261209-193634.settings.json
+KMZ -> ./CALYPSO_OUTPUT/V2 Plan_20261209-193634.kmz
 RPIC NOTE: No live NWS forecast was available for this date and time: it is in the past, more than 7 days out, or NWS could not be reached. The plan holds clear-sky, calm defaults, and the wind has not been checked against the aircraft's wind rating. Re-run the plan within 7 days of the flight.
 RPIC NOTE: The aircraft orbits at the climb point after takeoff, and again after the last waypoint, until you move it on. The plan budgets 1 min for each hand-off.
 RPIC NOTE: Disregard the last photograph of each science line. The camera fires one final frame where triggering stops, at the end of the line as the aircraft heads into the turn, and that frame's glint and attitude have not been verified.
@@ -265,7 +272,7 @@ Three flags exist only on the command line:
 could fit, or geometry the aircraft can't fly (a pad so close to the grid that the climb
 orbit would hold the first turn) is refused with every reason the engine found. The exit
 code is 0 when the plan is written, 1 when it is refused (nothing is written), and 2 on an
-engine error (a run writes all four files or none, so an error part-way through writing
+engine error (a run writes all five files or none, so an error part-way through writing
 removes what it wrote).
 
 **Re-running a plan.** Every run writes `<name>_<stamp>.settings.json`, itself a mission
@@ -316,7 +323,7 @@ flight-plan/
 │   ├── geo.py               # geodesic math + M1-centered lawnmower grid geometry
 │   ├── weather.py           # leaf: live NWS weather -> Weather object (or None -> stub)
 │   ├── planner.py           # the hub: assembles objects, scores glint, builds the plan
-│   ├── outputs.py           # KML, PNG, QGC .plan and resolved-settings writers
+│   ├── outputs.py           # KML, PNG, QGC .plan, resolved-settings and DJI KMZ writers
 │   └── validator.py         # docstring only, NO CODE — its docstring describes the
 │                            #   CANCELLED RTH gate; read it as history (see CLAUDE.md, Step E)
 ├── profiles/sites.json      # the built-in sites: Terrace Point and M1

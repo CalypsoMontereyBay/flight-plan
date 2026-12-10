@@ -121,7 +121,7 @@ def _timezone_name(plan):
     return plan.settings.value("timezone")
 
 
-def _print_summary(plan, kml_path, png_path, json_path, mission_datetime, settings_path=None):
+def _print_summary(plan, kml_path, png_path, json_path, mission_datetime, settings_path=None, kmz_path=None):
     """
     User-friendly terminal recap of what was produced, without force-opening files.
     Extended in V2 to echo the selected mission datetime (local + UTC), and since the
@@ -165,6 +165,8 @@ def _print_summary(plan, kml_path, png_path, json_path, mission_datetime, settin
     print(f"PLAN -> {json_path}")
     if settings_path is not None:
         print(f"SETTINGS -> {settings_path}")
+    if kmz_path is not None:
+        print(f"KMZ -> {kmz_path}")
     for note in plan.pilot_notes:
         print(f"RPIC NOTE: {note}")
 
@@ -261,8 +263,9 @@ THE RUN
 def main(argv=None):
     """
     Make one plan from the command line (argv, or sys.argv's) and write its files: the KML,
-    the PNG, the QGC .plan and the resolved settings, all under one stamp. Returns the exit
-    code: 0 written, 1 refused with nothing written, 2 engine error (traceback on stderr).
+    the PNG, the QGC .plan, the resolved settings and the DJI WPML .kmz, all under one stamp.
+    Returns the exit code: 0 written, 1 refused with nothing written, 2 engine error
+    (traceback on stderr).
     """
 
     words = sys.argv[1:] if argv is None else list(argv)
@@ -288,13 +291,14 @@ def main(argv=None):
         writers = {
             "kml": outputs.write_kml, "png": outputs.write_png,
             "plan": outputs.write_qgc_plan, "settings": outputs.write_resolved_settings,
+            "kmz": outputs.write_kmz,
         }
         files = {}
         try:
             for kind, writer in writers.items():
                 files[kind] = writer(plan, out_dir, stamp)
         except Exception:
-            # A run writes all four files or none: an engine error mid-write takes back the rest.
+            # A run writes all five files or none: an engine error mid-write takes back the rest.
             for path in files.values():
                 os.remove(path)
             raise
@@ -338,7 +342,7 @@ def main(argv=None):
     else:
         _print_summary(
             plan, files["kml"], files["png"], files["plan"], plan.mission_request.valid_time,
-            settings_path=files["settings"],
+            settings_path=files["settings"], kmz_path=files["kmz"],
         )
     return 0
 

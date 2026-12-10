@@ -49,7 +49,7 @@ def _files_in(folder):
 
 
 def _written_files(out_dir):
-    # A run's four files, by extension.
+    # A run's five files, by extension.
     by_extension = {}
     for path in Path(out_dir).iterdir():
         extension = path.name.split(".", 1)[1]
@@ -104,7 +104,7 @@ def test_the_same_settings_from_flags_and_a_file_write_the_same_files(tmp_path, 
 
     flag_files = _written_files(by_flags / "out")
     file_files = _written_files(by_file / "out")
-    assert sorted(flag_files) == sorted(file_files) == ["kml", "plan", "png", "settings.json"]
+    assert sorted(flag_files) == sorted(file_files) == ["kml", "kmz", "plan", "png", "settings.json"]
     for extension in flag_files:
         assert flag_files[extension].read_bytes() == file_files[extension].read_bytes(), extension
 
@@ -146,9 +146,9 @@ def test_json_is_one_object_with_the_plan_and_its_files(tmp_path, monkeypatch, c
     assert out["settings"]["aircraft"] == {"value": "blackswift_s3", "source": "given"}
     assert out["settings"]["land"] == {"value": "terrace_point", "source": "default"}
 
-    # The four files exist under one stamp, and the plan's figures match the files' plan.
+    # The five files exist under one stamp, and the plan's figures match the files' plan.
     assert {Path(path).name for path in out["files"].values()} == {
-        f"dawn pass_20260101-000000.{extension}" for extension in ("kml", "png", "plan", "settings.json")
+        f"dawn pass_20260101-000000.{extension}" for extension in ("kml", "png", "plan", "settings.json", "kmz")
     }
     assert all(Path(path).is_file() for path in out["files"].values())
     plan_document = json.loads(Path(out["files"]["plan"]).read_text())
@@ -181,6 +181,7 @@ def test_the_human_summary_marks_defaults_and_names_the_zone(tmp_path, capsys):
     assert '  land            "terrace_point" *\n' in out
     assert "When    : 2026-02-15 08:30 Asia/Tokyo  (2026-02-14 23:30 UTC)" in out
     assert "SETTINGS -> " in out and f"RPIC NOTE: {CONST.RPIC_NOTE_FINAL_FRAME}" in out
+    assert "KMZ -> " in out
 
     code, out, _ = _run(_flags({**GIVEN, "out_dir": str(tmp_path), "timezone": "Asia/Tokyo"}) + ["--json"], capsys)
     assert out["plan"]["when"] == {"local": "2026-02-15 08:30", "timezone": "Asia/Tokyo", "utc": "2026-02-14T23:30:00Z"}

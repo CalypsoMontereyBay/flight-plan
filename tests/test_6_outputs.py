@@ -18,9 +18,12 @@ Top of the cake: depends on everything below. Two halves:
 """
 
 import copy
+import io
 import json
 import math
 import re
+import zipfile
+import xml.etree.ElementTree as ET
 from datetime import datetime
 from pathlib import Path
 
@@ -864,9 +867,10 @@ def test_a_runs_files_share_one_stamp(tmp_path):
         OUT.write_png(plan, str(tmp_path), stamp),
         OUT.write_qgc_plan(plan, str(tmp_path), stamp),
         OUT.write_resolved_settings(plan, str(tmp_path), stamp),
+        OUT.write_kmz(plan, str(tmp_path), stamp),
     ]
     names = [Path(path).name for path in paths]
-    assert names == [f"{plan.name}_{stamp}.{extension}" for extension in ("kml", "png", "plan", "settings.json")]
+    assert names == [f"{plan.name}_{stamp}.{extension}" for extension in ("kml", "png", "plan", "settings.json", "kmz")]
     assert all(Path(path).parent == tmp_path for path in paths)
 
     # The stamp is to the second, as the files have always been named.
@@ -941,9 +945,9 @@ def test_the_stamp_is_used_and_defaults_to_now(tmp_path):
     # A fixed stamp, never now, so a writer that ignored it would be caught.
     plan = _settings_plan()
     stamp = "20000101-000000"
-    writers = (OUT.write_kml, OUT.write_png, OUT.write_qgc_plan, OUT.write_resolved_settings)
+    writers = (OUT.write_kml, OUT.write_png, OUT.write_qgc_plan, OUT.write_resolved_settings, OUT.write_kmz)
     names = [Path(write(plan, str(tmp_path / "given"), stamp)).name for write in writers]
-    assert names == [f"{plan.name}_{stamp}.{ext}" for ext in ("kml", "png", "plan", "settings.json")]
+    assert names == [f"{plan.name}_{stamp}.{ext}" for ext in ("kml", "png", "plan", "settings.json", "kmz")]
 
     # Without a stamp, each writer names its file by now, to the second; so does run_stamp.
     before = datetime.now().replace(microsecond=0)
@@ -994,3 +998,209 @@ def test_a_rerun_writes_the_same_plan_file(tmp_path):
     first = Path(OUT.write_qgc_plan(plan, str(tmp_path / "first"), "X")).read_bytes()
     again = Path(OUT.write_qgc_plan(rerun, str(tmp_path / "again"), "X")).read_bytes()
     assert again == first
+
+
+"""
+============================================================================
+==       The DJI WPML KMZ -- the route file for Pilot 2 / Cloud API        ==
+============================================================================
+
+The format facts these tests pin come from DJI's Cloud API WPML tutorial and its
+Cloud-API-Doc repo, not from constants.py (the house rule): literals here check the
+constants against the standard. Research and mapping decisions: the writer's own header
+in outputs.py and claude_prompts/research-dji-wpml.md.
+"""
+
+# DJI's namespaces and member names, as literals: the www. forms every known-working
+# route file uses (the research file records the non-www discrepancy).
+KML_22 = "{http://www.opengis.net/kml/2.2}"
+WPMZ = "{http://www.dji.com/wpmz/1.0.2}"
+TEMPLATE_MEMBER = "wpmz/template.kml"
+WAYLINES_MEMBER = "wpmz/waylines.wpml"
+
+# The missionConfig elements DJI's waylines.wpml reference marks required.
+REQUIRED_MISSION_ELEMENTS = (
+    "flyToWaylineMode", "finishAction", "exitOnRCLost", "executeRCLostAction",
+    "takeOffSecurityHeight", "globalTransitionalSpeed", "globalRTHHeight",
+    "droneInfo", "payloadInfo",
+)
+
+
+def _kmz_members(plan):
+    # {member name: parsed root} from the writer's own bytes, before any file exists.
+    with zipfile.ZipFile(io.BytesIO(OUT._kmz_bytes(plan))) as kmz:
+        return {name: ET.fromstring(kmz.read(name)) for name in kmz.namelist()}
+
+
+def _wayline_placemarks(plan):
+    # The execution file's Placemarks, in document order.
+    root = _kmz_members(plan)[WAYLINES_MEMBER]
+    return root.iter(f"{KML_22}Placemark")
+
+
+def _wpml_text(element, path):
+    # The text at a path inside an element. ET's find() answers None for a missing path
+    # and .text is None for an empty element, so the helper fails the test loudly instead
+    # of crashing on None -- a missing WPML element is exactly what these tests catch.
+    node = element.find(path)
+    assert node is not None, f"missing element: {path}"
+    assert node.text is not None, f"empty element: {path}"
+    return node.text
+
+
+def _placemark_index(placemark):
+    return int(_wpml_text(placemark, f"{WPMZ}index"))
+
+
+def _placemark_coordinates(placemark):
+    return _wpml_text(placemark, f"{KML_22}Point/{KML_22}coordinates")
+
+
+def test_kmz_is_a_zip_with_the_two_required_members(tmp_path):
+    # DJI: the archive's names are fixed or the file may fail to be read. Both members
+    # parse as XML rooted at a KML 2.2 <kml>, and the file on disk is that same ZIP.
+    plan = _default_plan()
+    members = _kmz_members(plan)
+    assert list(members) == [TEMPLATE_MEMBER, WAYLINES_MEMBER]
+    for root in members.values():
+        assert root.tag == f"{KML_22}kml"
+
+    path = Path(OUT.write_kmz(plan, str(tmp_path), "X"))
+    assert path.name == f"{plan.name}_X.kmz"
+    assert zipfile.is_zipfile(path)
+    with zipfile.ZipFile(path) as kmz:
+        assert kmz.read(WAYLINES_MEMBER) == ET.tostring(
+            members[WAYLINES_MEMBER], encoding="utf-8", xml_declaration=True)
+
+
+def test_kmz_declares_djis_namespaces():
+    # The www. forms, in both documents, as DJI's own files and Cloud-API-Doc write them.
+    with zipfile.ZipFile(io.BytesIO(OUT._kmz_bytes(_default_plan()))) as kmz:
+        for member in (TEMPLATE_MEMBER, WAYLINES_MEMBER):
+            raw = kmz.read(member)
+            assert b'xmlns="http://www.opengis.net/kml/2.2"' in raw
+            assert b'xmlns:wpml="http://www.dji.com/wpmz/1.0.2"' in raw
+
+
+def test_kmz_mission_config_carries_the_required_elements():
+    # DJI's required mission parameters, and the contracts the research file records:
+    # WGS84 positions, heights relative to the takeoff point, and the placeholder M3E
+    # drone/payload enums (77/0 and 66) until the user names a real DJI airframe.
+    plan = _default_plan()
+    for root in _kmz_members(plan).values():
+        config = root.find(f".//{WPMZ}missionConfig")
+        assert config is not None
+        for element in REQUIRED_MISSION_ELEMENTS:
+            assert config.find(f"{WPMZ}{element}") is not None, element
+        assert _wpml_text(config, f"{WPMZ}droneInfo/{WPMZ}droneEnumValue") == "77"
+        assert _wpml_text(config, f"{WPMZ}payloadInfo/{WPMZ}payloadEnumValue") == "66"
+
+        folder = root.find(f"{KML_22}Document/{KML_22}Folder")
+        assert folder is not None
+        assert _wpml_text(folder, f"{WPMZ}waylineCoordinateSysParam/{WPMZ}coordinateMode") == "WGS84"
+        assert _wpml_text(folder, f"{WPMZ}waylineCoordinateSysParam/{WPMZ}heightMode") == "relativeToStartPoint"
+
+    members = _kmz_members(plan)
+    template_folder = members[TEMPLATE_MEMBER].find(f"{KML_22}Document/{KML_22}Folder")
+    waylines_folder = members[WAYLINES_MEMBER].find(f"{KML_22}Document/{KML_22}Folder")
+    assert template_folder is not None and waylines_folder is not None
+    assert _wpml_text(template_folder, f"{WPMZ}templateType") == "waypoint"
+    assert waylines_folder.find(f"{WPMZ}waylineId") is not None
+    # The templateId links the two files and both start their wayline at 0.
+    assert _wpml_text(template_folder, f"{WPMZ}templateId") == _wpml_text(waylines_folder, f"{WPMZ}templateId") == "0"
+
+
+def test_kmz_has_one_placemark_per_position_item_in_flight_order():
+    # The KMZ is the neutral item list's positional items and nothing else: the camera
+    # items became actions instead (pinned below). Indices run from 0, monotonously, as
+    # DJI requires, and every coordinate is its neutral item's, in order.
+    plan = _default_plan()
+    items = [item for item in OUT._plan_items(plan) if item["Keyword"] != "cam_on" and item["Keyword"] != "cam_off"]
+    placemarks = list(_wayline_placemarks(plan))
+    n = plan.total_lines
+    assert n is not None
+
+    assert len(placemarks) == len(items) == CONST.V1_POINTS_PER_LINE * n + 2
+    assert [_placemark_index(p) for p in placemarks] == list(range(len(placemarks)))
+    for placemark, item in zip(placemarks, items):
+        assert _placemark_coordinates(placemark) == f"{item['Longitude']:.8f},{item['Latitude']:.8f}"
+
+
+def test_kmz_heights_are_above_the_takeoff_point():
+    # relativeToStartPoint: a cruise item's AMSL altitude loses the launch site's
+    # elevation; takeoff and land are already relative and pass through untouched.
+    plan = _default_plan()
+    launch_elevation = plan.mission_request.launch_site.elevation_m
+    items = [item for item in OUT._plan_items(plan) if item["Keyword"] not in ("cam_on", "cam_off")]
+    placemarks = list(_wayline_placemarks(plan))
+
+    heights = [float(_wpml_text(p, f"{WPMZ}executeHeight")) for p in placemarks]
+    for height, item in zip(heights, items):
+        if item["Alt_Frame_Ref"] == "AMSL":
+            assert height == pytest.approx(item["Altitude_m"] - launch_elevation)
+        else:
+            assert height == pytest.approx(item["Altitude_m"])
+
+    # The relation, once concretely: the grid flies at the mission altitude above the
+    # pad, not above sea level, so some placemark carries exactly that height.
+    target = plan.mission_request.altitude - launch_elevation
+    assert any(height == pytest.approx(target) for height in heights)
+
+
+def test_kmz_camera_items_become_take_photo_actions():
+    # Each camera-on item is one actionGroup on the placemark before it: reach the point,
+    # fire one frame. A camera-off item writes nothing -- WPML has no stop-photo action.
+    plan = _default_plan()
+    n = plan.total_lines
+    placemarks = list(_wayline_placemarks(plan))
+
+    groups = [g for p in placemarks for g in p.findall(f"{WPMZ}actionGroup")]
+    assert len(groups) == n  # one per science line, not two: cam_off contributes none
+
+    for group in groups:
+        index = _wpml_text(group, f"{WPMZ}actionGroupStartIndex")
+        assert _wpml_text(group, f"{WPMZ}actionGroupId") == index
+        assert _wpml_text(group, f"{WPMZ}actionGroupEndIndex") == index
+        assert _wpml_text(group, f"{WPMZ}actionGroupMode") == "sequence"
+        assert _wpml_text(group, f"{WPMZ}actionTrigger/{WPMZ}actionTriggerType") == "reachPoint"
+        funcs = [_wpml_text(a, f"{WPMZ}actionActuatorFunc") for a in group.findall(f"{WPMZ}action")]
+        assert funcs == ["takePhoto"]
+
+    # The groups sit on the collect_start placemarks: every Nth+1th point of the grid
+    # pattern is a line start. Asserted by relation: exactly n placemarks carry groups,
+    # and none of them is the takeoff (index 0) or land (last) placemark.
+    carrying = [_placemark_index(p) for p in placemarks if p.findall(f"{WPMZ}actionGroup")]
+    assert len(carrying) == n
+    assert 0 not in carrying and (len(placemarks) - 1) not in carrying
+
+
+def test_kmz_speeds_come_from_the_aircraft():
+    # The KMZ says what the .plan says: the aircraft's own cruise speed, nowhere a new number.
+    plan = _default_plan()
+    cruise = f"{plan.aircraft.vehicle_cruise_speed:.1f}"
+    root = _kmz_members(plan)[WAYLINES_MEMBER]
+    folder = root.find(f"{KML_22}Document/{KML_22}Folder")
+    assert folder is not None
+    assert _wpml_text(folder, f"{WPMZ}autoFlightSpeed") == cruise
+    assert _wpml_text(root, f".//{WPMZ}globalTransitionalSpeed") == cruise
+    speeds = {_wpml_text(p, f"{WPMZ}waypointSpeed") for p in _wayline_placemarks(plan)}
+    assert speeds == {cruise}
+
+
+def test_kmz_is_deterministic():
+    # Byte for byte across calls and across plans: no clock, no counter, no dict order.
+    # (The ZIP entries carry a fixed timestamp for exactly this.)
+    plan = _default_plan()
+    assert OUT._kmz_bytes(plan) == OUT._kmz_bytes(plan)
+    assert OUT._kmz_bytes(plan) == OUT._kmz_bytes(_default_plan())
+
+
+def test_a_failed_kmz_write_leaves_no_file(tmp_path, monkeypatch):
+    # The bytes are made before the file is opened, so an engine error leaves nothing.
+    def broken(plan):
+        raise ValueError("the KMZ builder broke")
+
+    monkeypatch.setattr(OUT, "_kmz_bytes", broken)
+    with pytest.raises(ValueError, match="KMZ builder broke"):
+        OUT.write_kmz(_default_plan(), str(tmp_path / "out"), "X")
+    assert not list(tmp_path.glob("**/*"))

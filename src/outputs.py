@@ -1,14 +1,20 @@
 """
 The outputs.py file takes the data from our candidate plan and produces output. It writes
-three artifacts:
+five artifacts:
 
-    KML    for review in QGroundControl, BlackSwift's FMS, or Google Earth. In QGC a KML is
-           VISUALIZATION ONLY -- it does not import as a flyable mission.
-    PNG    a visual reference for the RPIC; it serves no other purpose.
-    .plan  the QGC mission file (JSON, Step J-5): the one that can be uploaded and flown.
+    KML           for review in QGroundControl, BlackSwift's FMS, or Google Earth. In QGC a
+                  KML is VISUALIZATION ONLY -- it does not import as a flyable mission.
+    PNG           a visual reference for the RPIC; it serves no other purpose.
+    .plan         the QGC mission file (JSON, Step J-5): the one that can be uploaded and
+                  flown on a PX4 vehicle.
+    .settings.json  the run's resolved settings, itself a valid mission file (F-1, WP-7).
+    .kmz          the DJI WPML route file (wpmz/template.kml + wpmz/waylines.wpml in a ZIP),
+                  for DJI Pilot 2 / FlightHub 2 / the Cloud API. Research and mapping
+                  decisions: claude_prompts/research-dji-wpml.md.
 
-A fourth artifact -- a PILOT-NOTES document carrying the wind / crab / return-time
-reporting -- is planned, deliberately kept OUT of the machine-readable outputs.
+A run writes all five files or none. A sixth artifact -- a PILOT-NOTES document carrying the
+wind / crab / return-time reporting -- is planned, deliberately kept OUT of the
+machine-readable outputs.
 
 This file does not check if output is "correct", it is simply a black box
 that takes the data the engine produces and produces output.
@@ -22,8 +28,11 @@ and other sources of validation are needed, its position may change to only prod
 output from validated data.
 """
 
+import io
 import json
 import math
+import zipfile
+import xml.etree.ElementTree as ET
 from datetime import datetime
 from pathlib import Path
 
@@ -35,6 +44,12 @@ from simplekml.base import Kmlable
 
 import constants as CONST
 from objects import CandidatePlan, Waypoint
+
+# ElementTree's namespace registry is global to the process. Nothing else in the engine
+# uses ElementTree, so outputs.py owns it: the default namespace is KML 2.2 and "wpml" is
+# DJI's wpmz namespace, the www. forms every known-working route file uses (research file).
+ET.register_namespace("", CONST.WPML_KML_NAMESPACE)
+ET.register_namespace("wpml", CONST.WPML_WPMZ_NAMESPACE)
 
 
 """
@@ -844,5 +859,215 @@ def write_resolved_settings(plan: CandidatePlan, out_dir: str = "EMPTY", stamp=N
 
     with open(path, "w", encoding="utf-8") as settings_file:
         settings_file.write(text)
+
+    return path
+
+
+"""
+SECTION 4: THE DJI WPML KMZ (a route file for DJI Pilot 2 / FlightHub 2 / the Cloud API)
+
+Like the QGC dialect, this writer is a TRANSLATOR: it reads _plan_items' neutral item list
+and writes DJI's dialect of it, so the KMZ and the .plan can never disagree about what the
+mission is. Research, sources and every mapping decision: claude_prompts/research-dji-wpml.md.
+"""
+
+
+def _wpml_execute_height_m(item, launch_elevation_m):
+    """
+    One neutral item's executeHeight under relativeToStartPoint: metres above the takeoff
+    point. Cruise (nav) items carry AMSL altitudes and lose the launch site's elevation;
+    takeoff and land items are already relative and pass through.
+    """
+
+    if item["Alt_Frame_Ref"] == "AMSL":
+        return item["Altitude_m"] - launch_elevation_m
+
+    return item["Altitude_m"]
+
+
+def _wpml_placemarks(plan):
+    """
+    The neutral item list as WPML placemark data, in flight order: one entry per positional
+    item (takeoff/nav/land), each with its executeHeight and the camera keywords that hung
+    off it. A cam_on item becomes a takePhoto action on the placemark before it; a cam_off
+    item writes no action -- WPML has no stop-photo action, and our camera fires per
+    trigger distance, so there is nothing to stop (research file).
+    """
+
+    launch_elevation_m = plan.mission_request.launch_site.elevation_m
+
+    placemarks = []
+
+    for item in _plan_items(plan):
+
+        keyword = item["Keyword"]
+
+        if keyword in ("cam_on", "cam_off"):
+            if keyword == "cam_on":
+                if not placemarks:
+                    raise ValueError("A camera item arrived before any positional item.")
+                placemarks[-1]["photos"] += 1
+            continue
+
+        if keyword not in ("takeoff", "nav", "land"):
+            raise ValueError(f"Invalid Keyword detected: {keyword}.")
+
+        placemarks.append({
+            "longitude": item["Longitude"],
+            "latitude": item["Latitude"],
+            "execute_height_m": _wpml_execute_height_m(item, launch_elevation_m),
+            "photos": 0,
+        })
+
+    return placemarks
+
+
+def _wpml_element(parent, tag, text=None, wpml=True):
+    # One element in DJI's wpmz namespace (the default for wpml: tags) or in KML 2.2.
+    namespace = CONST.WPML_WPMZ_NAMESPACE if wpml else CONST.WPML_KML_NAMESPACE
+    element = ET.SubElement(parent, f"{{{namespace}}}{tag}")
+    if text is not None:
+        element.text = text
+    return element
+
+
+def _wpml_action_group(placemark, index, photo_count):
+    # One actionGroup per photo the placemark's camera-on item owes it: fire on reach, one
+    # frame, named wp<index>. The group's ids and indices are the placemark's own wpml:index.
+    for shot in range(photo_count):
+        group = _wpml_element(placemark, "actionGroup")
+        _wpml_element(group, "actionGroupId", str(index))
+        _wpml_element(group, "actionGroupStartIndex", str(index))
+        _wpml_element(group, "actionGroupEndIndex", str(index))
+        _wpml_element(group, "actionGroupMode", CONST.WPML_ACTION_GROUP_MODE)
+        trigger = _wpml_element(group, "actionTrigger")
+        _wpml_element(trigger, "actionTriggerType", CONST.WPML_ACTION_TRIGGER)
+        action = _wpml_element(group, "action")
+        _wpml_element(action, "actionId", str(shot))
+        _wpml_element(action, "actionActuatorFunc", CONST.WPML_ACTION_TAKE_PHOTO)
+        params = _wpml_element(action, "actionActuatorFuncParam")
+        _wpml_element(params, "payloadPositionIndex", str(CONST.WPML_PAYLOAD_POSITION_INDEX))
+        _wpml_element(params, "fileSuffix", f"wp{index:04d}")
+
+
+def _wpml_placemark(folder, placemark_data, index, speed_ms):
+    # One Placemark: position, index, height, speed, heading, turn, and its photo actions.
+    # Both DJI files carry the same placemarks; template.kml and waylines.wpml differ only
+    # in their Folder's own fields and the template's authorship block (research file).
+    placemark = _wpml_element(folder, "Placemark", wpml=False)
+
+    point = _wpml_element(placemark, "Point", wpml=False)
+    _wpml_element(point, "coordinates", f"{placemark_data['longitude']:.8f},{placemark_data['latitude']:.8f}", wpml=False)
+
+    _wpml_element(placemark, "index", str(index))
+    _wpml_element(placemark, "executeHeight", f"{placemark_data['execute_height_m']:.2f}")
+    _wpml_element(placemark, "waypointSpeed", f"{speed_ms:.1f}")
+
+    heading = _wpml_element(placemark, "waypointHeadingParam")
+    _wpml_element(heading, "waypointHeadingMode", CONST.WPML_HEADING_MODE)
+
+    turn = _wpml_element(placemark, "waypointTurnParam")
+    _wpml_element(turn, "waypointTurnMode", CONST.WPML_TURN_MODE)
+    _wpml_element(turn, "waypointTurnDampingDist", f"{CONST.WPML_TURN_DAMPING_DIST_m:.1f}")
+
+    _wpml_element(placemark, "useStraightLine", str(CONST.WPML_USE_STRAIGHT_LINE))
+
+    _wpml_action_group(placemark, index, placemark_data["photos"])
+
+
+def _wpml_mission_config(parent, plan, speed_ms):
+    # DJI's required mission parameters. The RTH height is the mission's own flight
+    # altitude, so a return-home clears the grid it just flew. The drone and payload enums
+    # are the placeholder M3E pair (constants.py carries the warning).
+    config = _wpml_element(parent, "missionConfig")
+    _wpml_element(config, "flyToWaylineMode", CONST.WPML_FLY_TO_WAYLINE_MODE)
+    _wpml_element(config, "finishAction", CONST.WPML_FINISH_ACTION)
+    _wpml_element(config, "exitOnRCLost", CONST.WPML_EXIT_ON_RC_LOST)
+    _wpml_element(config, "executeRCLostAction", CONST.WPML_EXECUTE_RC_LOST_ACTION)
+    _wpml_element(config, "takeOffSecurityHeight", f"{CONST.WPML_TAKEOFF_SECURITY_HEIGHT_m:.1f}")
+    _wpml_element(config, "globalTransitionalSpeed", f"{speed_ms:.1f}")
+    _wpml_element(config, "globalRTHHeight", f"{plan.mission_request.altitude:.1f}")
+
+    drone = _wpml_element(config, "droneInfo")
+    _wpml_element(drone, "droneEnumValue", str(CONST.WPML_DRONE_ENUM_VALUE))
+    _wpml_element(drone, "droneSubEnumValue", str(CONST.WPML_DRONE_SUB_ENUM_VALUE))
+
+    payload = _wpml_element(config, "payloadInfo")
+    _wpml_element(payload, "payloadEnumValue", str(CONST.WPML_PAYLOAD_ENUM_VALUE))
+    _wpml_element(payload, "payloadPositionIndex", str(CONST.WPML_PAYLOAD_POSITION_INDEX))
+
+
+def _wpml_coordinate_sys_param(folder):
+    coordinate = _wpml_element(folder, "waylineCoordinateSysParam")
+    _wpml_element(coordinate, "coordinateMode", CONST.WPML_COORDINATE_MODE)
+    _wpml_element(coordinate, "heightMode", CONST.WPML_HEIGHT_MODE)
+
+
+def _wpml_document(plan, placemarks, template):
+    # One of the archive's two XML documents. template=True builds template.kml (the
+    # business-attributes file: authorship block, templateType, no waylineId); False builds
+    # waylines.wpml (the execution file: waylineId). The mission config, coordinate system
+    # and placemarks are the same in both.
+    root = ET.Element(f"{{{CONST.WPML_KML_NAMESPACE}}}kml")
+    document = _wpml_element(root, "Document", wpml=False)
+
+    if template:
+        _wpml_element(document, "author", CONST.WPML_AUTHOR)
+        _wpml_element(document, "createTime", "0")
+        _wpml_element(document, "updateTime", "0")
+
+    speed_ms = plan.aircraft.vehicle_cruise_speed
+
+    _wpml_mission_config(document, plan, speed_ms)
+
+    folder = _wpml_element(document, "Folder", wpml=False)
+    if template:
+        _wpml_element(folder, "templateType", "waypoint")
+    _wpml_element(folder, "templateId", "0")
+    if not template:
+        _wpml_element(folder, "waylineId", "0")
+    _wpml_coordinate_sys_param(folder)
+    _wpml_element(folder, "autoFlightSpeed", f"{speed_ms:.1f}")
+
+    for index, placemark_data in enumerate(placemarks):
+        _wpml_placemark(folder, placemark_data, index, speed_ms)
+
+    return root
+
+
+def _kmz_bytes(plan):
+    # Both documents and the whole ZIP, built in memory: a failure leaves no half-written
+    # file behind (WP-7's discipline). The fixed ZIP timestamp makes a re-run byte-identical.
+    placemarks = _wpml_placemarks(plan)
+
+    documents = (
+        (CONST.WPML_TEMPLATE_MEMBER, _wpml_document(plan, placemarks, template=True)),
+        (CONST.WPML_WAYLINES_MEMBER, _wpml_document(plan, placemarks, template=False)),
+    )
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as kmz:
+        for member, root in documents:
+            entry = zipfile.ZipInfo(member, date_time=CONST.WPML_ZIP_TIMESTAMP)
+            entry.compress_type = zipfile.ZIP_DEFLATED
+            kmz.writestr(entry, ET.tostring(root, encoding="utf-8", xml_declaration=True))
+
+    return buffer.getvalue()
+
+
+def write_kmz(plan: CandidatePlan, out_dir: str = "EMPTY", stamp=None):
+    """
+    Write the plan as a DJI WPML route file (.kmz), and return its path.
+
+    The bytes are made before the file is opened, so an engine error leaves no half-written
+    archive behind, and the run's other-or-nothing contract (flight_plan_maker) takes care
+    of the rest.
+    """
+
+    data = _kmz_bytes(plan)
+    path = _output_path(plan.name, CONST.EXTENSION_KMZ, out_dir, stamp)
+
+    with open(path, "wb") as kmz_file:
+        kmz_file.write(data)
 
     return path

@@ -393,6 +393,8 @@ EXTENSION_XML = "xml"  # BlackSwift's flight plans (Step K-5).
 
 EXTENSION_SETTINGS = "settings.json"  # A run's resolved settings, a valid mission file (Step F-1, WP-7).
 
+EXTENSION_KMZ = "kmz"  # A run's DJI WPML route file: wpmz/template.kml + wpmz/waylines.wpml in a ZIP.
+
 # Printed with every terminal summary, and owed to the pilot-notes document once it exists.
 # Every stop item fires one final frame, as QGC writes it (see roundtrip_qgc.plan). Nobody
 # has checked that frame's glint or the aircraft's attitude as it leaves the line, so the
@@ -694,6 +696,75 @@ _QGC_CMD_DO_SET_CAM_TRIGGER_DIST = 206
 _QGC_SIMPLE_ITEM = "SimpleItem"
 
 _QGC_AUTOCONTINUE = True
+
+'''
+========================================================================================
+'''
+
+'''
+========================================================================================
+DJI WPML (KMZ) ROUTE-FILE CONSTANTS.
+WPML is DJI's KML-based route standard, read by DJI Pilot 2, FlightHub 2 and the Cloud API.
+A route file is a ZIP named .kmz holding wpmz/template.kml and wpmz/waylines.wpml; the names
+and paths are DJI's and are not negotiable (see the Cloud API tutorial's WPML overview).
+Research, sources and the mapping decisions behind these values: claude_prompts/research-dji-wpml.md.
+
+⚠️ The drone/payload enums below are PLACEHOLDERS (DJI's M3E figures): this engine's
+aircraft are PX4 vehicles, not DJI's. Which DJI airframe a plan will be flown on decides
+these two numbers; change them here when that is known.
+========================================================================================
+'''
+
+# Namespaces. Both the www. forms: DJI's Cloud-API-Doc repo, the current Cloud API pages
+# and every known-working route file use them; the non-www forms that appear on some
+# developer.dji.com pages and in the wild are the documented discrepancy (research file).
+WPML_KML_NAMESPACE = "http://www.opengis.net/kml/2.2"
+WPML_WPMZ_NAMESPACE = "http://www.dji.com/wpmz/1.0.2"
+
+# The two mandatory members of the archive, in DJI's order. No res/ folder: we ship no
+# auxiliary files.
+WPML_TEMPLATE_MEMBER = "wpmz/template.kml"
+WPML_WAYLINES_MEMBER = "wpmz/waylines.wpml"
+
+# Fixed ZIP entry timestamp: a re-run of the same plan is byte-identical (the writer builds
+# its bytes before it opens the file, WP-7's discipline).
+WPML_ZIP_TIMESTAMP = (1980, 1, 1, 0, 0, 0)
+
+# missionConfig: take off safely to the security height, fly the wayline, go home when done,
+# and on link loss fly back to the takeoff point. The security height is DJI's documented
+# minimum default; the plan's own takeoff altitude carries the real climb.
+WPML_FLY_TO_WAYLINE_MODE = "safely"
+WPML_FINISH_ACTION = "goHome"  # The plan lands on its pad, and the pad is home.
+WPML_EXIT_ON_RC_LOST = "executeLostAction"
+WPML_EXECUTE_RC_LOST_ACTION = "goBack"
+WPML_TAKEOFF_SECURITY_HEIGHT_m = 20  # Units = m. Range [1.2, 1500]; DJI's sample default.
+WPML_AUTHOR = "Calypso Flight Engine"
+
+# The coordinate and height contract: WGS84 positions, heights above the takeoff point --
+# the same contract as the .plan's relative altitudes.
+WPML_COORDINATE_MODE = "WGS84"
+WPML_HEIGHT_MODE = "relativeToStartPoint"
+
+# Every waypoint's yaw follows the track (the camera is hard-mounted, as in the .plan's
+# null WP_YAW_deg), and turns pass through the point on a continuous-curvature arc, hugging
+# the survey lines as closely as the format allows.
+WPML_HEADING_MODE = "followWayline"
+WPML_TURN_MODE = "toPointAndPassWithContinuityCurvature"
+WPML_TURN_DAMPING_DIST_m = 0.2  # Units = m. The working example's value.
+WPML_USE_STRAIGHT_LINE = 1  # Required with a ...WithContinuityCurvature turn mode.
+
+# Actions: each camera-on item fires one photo when the aircraft reaches its waypoint.
+# WPML has no stop-photo action, so a camera-off item writes nothing (research file).
+WPML_ACTION_TRIGGER = "reachPoint"
+WPML_ACTION_GROUP_MODE = "sequence"
+WPML_ACTION_TAKE_PHOTO = "takePhoto"
+
+# The placeholder airframe: DJI's M3E (droneEnumValue 77, sub 0) with its camera
+# (payloadEnumValue 66, 66-0-0), from DJI's product-support enum table.
+WPML_DRONE_ENUM_VALUE = 77
+WPML_DRONE_SUB_ENUM_VALUE = 0
+WPML_PAYLOAD_ENUM_VALUE = 66
+WPML_PAYLOAD_POSITION_INDEX = 0
 
 '''
 ========================================================================================

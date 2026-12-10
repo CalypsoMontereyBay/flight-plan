@@ -71,6 +71,14 @@ _Avoid_: Sanctuary zone, NOAA no-fly zone, a data file's own zone numbers
 **Controlled airspace**:
 Class B, C and D airspace and surface Class E, where flight needs ATC authorization.
 
+### The files a run writes
+
+**Route file (KMZ)**:
+A run's DJI WPML artifact: a ZIP named `.kmz` holding `wpmz/template.kml` and
+`wpmz/waylines.wpml`, readable by DJI Pilot 2, FlightHub 2 and the Cloud API. One of the
+five artifacts a run writes, or none.
+_Avoid_: DJI plan (for our file), waypoint file (alone)
+
 ## Relationships
 
 - A plan's route runs: **Pad leg** out, **Climb orbit**, **Transit**, **Grid**, **Approach**,
