@@ -1,0 +1,18 @@
+{
+    "sites": [
+        {
+            "name": "terrace_point",
+            "label": "UCSC Coastal Science Campus, Terrace Point",
+            "lat": 36.94840,
+            "lon": -122.06538,
+            "elevation_m": 16
+        },
+        {
+            "name": "m1",
+            "label": "M1 mooring",
+            "lat": 36.750,
+            "lon": -122.020,
+            "elevation_m": 0
+        }
+    ]
+}

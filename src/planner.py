@@ -20,31 +20,22 @@ from aircraft_math import (
     entry_pushback_m, waypoint_capture_distance_m, climb_duration_min, descent_duration_min,
     descent_overrun_min, cruise_distance_m,
 )
-from geo import make_lawnmower_grid_through_m1, distance_between, bearing_between, destination_point
-from objects import Vehicle, Sensor, Waypoint, MissionRequest, Weather, CandidatePlan
-from sun import create_sun_state, mission_datetime as DEFAULT_MISSION_DATETIME
+from geo import (
+    make_lawnmower_grid_through_m1, distance_between, bearing_between, destination_point,
+    GridDoesNotFit,
+)
+from objects import Vehicle, Sensor, Waypoint, MissionRequest, Weather, CandidatePlan, PlanRefused, Reason
+from profiles import load_aircraft, load_sites, resolve_place
+from sun import create_sun_state, resolve_mission_datetime, mission_datetime as DEFAULT_MISSION_DATETIME
 
 # Step 1: Build the components of a candidate plan by assembling the
 # objects I need.
 
 # Step 1.1: Assemble the aircraft and get its constraints from aircraft math. The BlackSwift
-# S3, a tilt-rotor VTOL, is the default aircraft since Step K-3 (the S2 is end of life).
+# S3, a tilt-rotor VTOL, is the default aircraft since Step K-3 (the S2 is end of life). Since
+# F-1 (WP-6) it comes from profiles.py's built-in profile, the one source of its numbers.
 
-_BlackSwift_S3 = Vehicle(
-    CONST.BLACKSWIFT_S3_ENDURANCE_min,
-    CONST.BLACKSWIFT_S3_WIND_RATING_ms,
-    CONST.BLACKSWIFT_S3_CLIMB_RATE_ms,
-    CONST.BLACKSWIFT_S3_DESCENT_RATE_ms,
-    CONST.BLACKSWIFT_S3_TURN_RADIUS_m,
-    CONST.BLACKSWIFT_S3_TURN_PENALTY_s,
-    CONST.BLACKSWIFT_S3_MIN_GROUND_SPEED_ms,
-    CONST.BLACKSWIFT_S3_CRUISE_SPEED_ms,
-    CONST.BLACKSWIFT_S3_VEHICLE_TYPE,
-    CONST.BLACKSWIFT_S3_FIRMWARE_TYPE,
-    hover_speed_ms=CONST.BLACKSWIFT_S3_MAX_HOVER_SPEED_ms,
-    transition_height_agl_m=CONST.TRANSITION_REL_m,
-    waypoint_lookahead_s=CONST.BLACKSWIFT_FMS_LOOKAHEAD_s
-)
+_BlackSwift_S3, _BlackSwift_S3_record = load_aircraft("blackswift_s3")
 
 # Amount of distance the aircraft can use for its mission (Using the alias function, further docs in aircraft_math.py)
 # The reserve is the fixed RTH_SEED_RESERVE_FRACTION (15%). The wind-derived reserve that was
@@ -66,82 +57,52 @@ _Calypso_payload = Sensor(
     sensor_name=CONST.V2_SENSOR_NAME
 )
 
-# Step 1.3: Mission Request object for launch, land, and M1, then route assembly:
+# Step 1.3: the places. Since F-1 (WP-6) they are Sites, the engine's built-ins from
+# profiles/sites.json unless the settings name others; the request carries the sites and
+# planner builds the launch and land waypoints from them per plan.
 
-_Launch_Waypoint = Waypoint(
-    "WP000",
-    CONST.V1_LAUNCH_POINT_LAT,
-    CONST.V1_LAUNCH_POINT_LONG,
-    CONST.V1_DEFAULT_AIRCRAFT_ALTITUDE_m,
-    CONST.BLACKSWIFT_S3_CRUISE_SPEED_ms,
-    CONST.WAYPOINT_ACTION_LAUNCH,
-    "Launch point",
-    "Terrace-Point-Launch",
-)
-
-_Land_Waypoint = Waypoint(
-    "WP_END",
-    CONST.V1_LAND_POINT_LAT,
-    CONST.V1_LAND_POINT_LONG,
-    CONST.V1_DEFAULT_LAND_ALTITUDE_m,
-    CONST.BLACKSWIFT_S3_CRUISE_SPEED_ms,
-    CONST.WAYPOINT_ACTION_LAND,
-    "land waypoint",
-    "Terrace-Point-Land",
-)
-
-_M1_Waypoint = Waypoint(
-    "WP_M1",
-    CONST.M1_MOORING_LAT,
-    CONST.M1_MOORING_LONG,
-    CONST.V1_DEFAULT_AIRCRAFT_ALTITUDE_m,
-    CONST.BLACKSWIFT_S3_CRUISE_SPEED_ms,
-    CONST.WAYPOINT_ACTION_M1_OVERFLIGHT,
-    "M1 waypoint for overflight req",
-    "M1-Mooring-Station",
-)
+_BUILT_IN_SITES = load_sites()
 
 # Step 1.4: the date/time dependent objects are built per run by a builder function.
 
 
-def _build_dated_objects(mission_datetime, design_wind_aloft_ms=CONST.DEFAULT_DESIGN_WIND_ALOFT_ms):
+def _build_dated_objects(mission_datetime, design_wind_aloft_ms=CONST.DEFAULT_DESIGN_WIND_ALOFT_ms,
+                         launch_site=None, land_site=None, centre_site=None):
     """
     Build the objects that depend on the mission datetime -- sun state, mission request
     and weather -- and return them with the sun azimuth. The mission request also carries
-    the design wind, the RPIC's planning input at flight altitude.
+    the design wind, the RPIC's planning input at flight altitude, and the three sites:
+    by default the built-in Terrace Point for launch and land and M1 for the centre. The
+    sun and the weather come from the plan's own launch site until F-5.
     """
 
-    sun_state = create_sun_state(
-        CONST.V1_LAUNCH_POINT_LAT,
-        CONST.V1_LAUNCH_POINT_LONG,
-        mission_datetime
-    )
+    launch_site = launch_site or _BUILT_IN_SITES["terrace_point"]
+    land_site = land_site or launch_site
+    centre_site = centre_site or _BUILT_IN_SITES["m1"]
+
+    sun_state = create_sun_state(launch_site.latitude, launch_site.longitude, mission_datetime)
 
     mission_request = MissionRequest(
         mission_name="V2 Generated Mission",
-        launch_waypoint=_Launch_Waypoint,
-        land_waypoint=_Land_Waypoint,
-        m1_waypoint=_M1_Waypoint,
+        launch_site=launch_site,
+        land_site=land_site,
+        centre_site=centre_site,
         altitude_m=CONST.V1_DEFAULT_AIRCRAFT_ALTITUDE_m,
         valid_time=mission_datetime,
         design_wind_aloft_ms=design_wind_aloft_ms,
         require_m1_overflight=True,
-        grid_orientation_deg=None,
         notes="V2 Grid",
-        included_target_waypoints=[_M1_Waypoint]
     )
 
     # Ask the weather leaf for live NWS data; it returns None when weather cannot be
     # produced (out of forecast horizon, or any fetch/parse failure).
-    mission_weather = weather.get_weather(
-        CONST.V1_LAUNCH_POINT_LAT, CONST.V1_LAUNCH_POINT_LONG, mission_datetime
-    )
+    mission_weather = weather.get_weather(launch_site.latitude, launch_site.longitude, mission_datetime)
 
     # Fallback: the V1-style clear-sky / zero-wind stub, so a plan is always produced.
     if mission_weather is None:
         mission_weather = Weather(
-            CONST.V1_LAUNCH_POINT_LAT,
-            CONST.V1_LAUNCH_POINT_LONG,
+            launch_site.latitude,
+            launch_site.longitude,
             mission_datetime,
             CONST.V1_DEFAULT_MISSION_CLOUD_COVER,
             CONST.DEFAULT_ZERO_WIND,
@@ -154,6 +115,39 @@ def _build_dated_objects(mission_datetime, design_wind_aloft_ms=CONST.DEFAULT_DE
     mission_az = sun_state.azimuth
 
     return (sun_state, mission_request, mission_weather, mission_az)
+
+
+def _site_name(site, role):
+    # "terrace_point" -> "Terrace-Point-Launch"; a "lat,lon,elevation_m" place has no name.
+    if site.name is None:
+        return role
+    return "-".join(part.capitalize() for part in site.name.split("_")) + f"-{role}"
+
+
+def _site_waypoints(mission_request: MissionRequest, cruise_speed_ms):
+    """
+    The launch, land and centre waypoints, built from the request's sites (F-1, WP-6), as
+    the module singletons were before: the launch at mission altitude, the land at
+    V1_DEFAULT_LAND_ALTITUDE_m, and the centre the M1 overflight marker.
+    """
+
+    launch_site = mission_request.launch_site
+    land_site = mission_request.land_site
+    centre_site = mission_request.centre_site
+
+    launch_wp = Waypoint(
+        "WP000", launch_site.latitude, launch_site.longitude, mission_request.altitude,
+        cruise_speed_ms, CONST.WAYPOINT_ACTION_LAUNCH, "Launch point", _site_name(launch_site, "Launch"),
+    )
+    land_wp = Waypoint(
+        "WP_END", land_site.latitude, land_site.longitude, CONST.V1_DEFAULT_LAND_ALTITUDE_m,
+        cruise_speed_ms, CONST.WAYPOINT_ACTION_LAND, "land waypoint", _site_name(land_site, "Land"),
+    )
+    centre_wp = Waypoint(
+        "WP_M1", centre_site.latitude, centre_site.longitude, mission_request.altitude,
+        cruise_speed_ms, CONST.WAYPOINT_ACTION_M1_OVERFLIGHT, "grid centre", _site_name(centre_site, "Centre"),
+    )
+    return launch_wp, land_wp, centre_wp
 
 
 def _candidate_orientation(sun_az):
@@ -242,7 +236,7 @@ def _build_grid_for_orientation(
         raise ValueError(f"V2 only allows for along track payload mounting in accordance with geo.py math; Sensor declares: {payload.mounting}")
 
     return make_lawnmower_grid_through_m1(
-        mission_request.m1_wp,
+        mission_request.centre_site,
         orientation_deg,
         usable_distance_m,
         mission_request.altitude,
@@ -353,10 +347,13 @@ def _apply_entry_pushback(route_points: list, arrival_origin, aircraft: Vehicle,
     Strat 1 (camera rollout fast track, 2026-10): move line 1's first turn waypoint back
     along line 1, so the turn in from the transit has rolled out before the camera starts.
     The distance is aircraft_math.entry_pushback_m at the arrival angle, and it is 0 for a
-    turn of 90 deg or less. arrival_origin is where the aircraft comes from: the climb point
-    when the request gives one, else the launch point, which the default climb point sits in
-    line with. Returns (route_points, pushback_m, arrival_angle_deg), with only the first
-    point moved.
+    turn of 90 deg or less. arrival_origin is where the aircraft comes from: the climb point.
+
+    Since F-1 (WP-4) the angle the pushback is sized for is capped at
+    STRAT1_MAX_ARRIVAL_deg (F-1.5, option B). The formula runs to infinity at a reversal,
+    and nothing has validated it past the 117.7 deg the PX4 sweep flew. The true angle is
+    still returned, and the plan's pilot notes say when the cap applied. Returns
+    (route_points, pushback_m, arrival_angle_deg), with only the first point moved.
     """
 
     first_turn = route_points[0]
@@ -367,7 +364,8 @@ def _apply_entry_pushback(route_points: list, arrival_origin, aircraft: Vehicle,
     line_bearing_deg = bearing_between(first_turn, collect_start)
     arrival_angle_deg = _angular_distance(inbound_bearing_deg, line_bearing_deg)
 
-    pushback_m = entry_pushback_m(aircraft, design_wind_aloft_ms, arrival_angle_deg)
+    sized_angle_deg = min(arrival_angle_deg, CONST.STRAT1_MAX_ARRIVAL_deg)
+    pushback_m = entry_pushback_m(aircraft, design_wind_aloft_ms, sized_angle_deg)
 
     if pushback_m == 0:
         return (route_points, pushback_m, arrival_angle_deg)
@@ -397,15 +395,15 @@ def _transition_height_agl_m(aircraft: Vehicle):
     return aircraft.transition_height_agl_m
 
 
-def _default_climb_waypoint(launch_wp: Waypoint, first_waypoint: Waypoint, altitude_m, cruise_speed_ms):
+def _default_climb_waypoint(launch_wp: Waypoint, line_one_turn, altitude_m, cruise_speed_ms):
     """
-    The centre of the climb orbit when the request gives none: on the departure bearing, one
-    orbit radius plus the pad clearance out from the pad, so the whole climbing orbit stays
-    clear of it. It sits in line with line 1's first waypoint, so the transit through it is
-    no longer than the transit without it.
+    The centre of the climb orbit when the request gives none: one orbit radius plus the pad
+    clearance out from the pad, so the whole climbing orbit stays clear of it, toward line
+    1's first turn as geo placed it. It is placed before Strat 1 moves that turn (F-1, WP-4),
+    so the arrival onto line 1 is measured from where the aircraft really comes from.
     """
 
-    departure_bearing_deg = bearing_between(launch_wp, first_waypoint)
+    departure_bearing_deg = bearing_between(launch_wp, line_one_turn)
     centre = destination_point(
         launch_wp, departure_bearing_deg,
         CONST.CLIMB_ORBIT_RADIUS_m + CONST.CLIMB_ORBIT_PAD_CLEARANCE_m
@@ -423,23 +421,54 @@ def _default_climb_waypoint(launch_wp: Waypoint, first_waypoint: Waypoint, altit
     )
 
 
+def _check_climb_orbit_clears_line_one(launch_wp: Waypoint, line_one_turn, orbit_radius_m):
+    """
+    Refuse a plan whose default climb orbit would hold line 1's first turn (F-1, WP-4). The
+    orbit's centre sits one radius plus the pad clearance out from the pad, toward that
+    turn, so the turn is inside the orbit when the pad is nearer it than two radii plus the
+    clearance. This is for now: the user wants a launch inside or too close to the grid to
+    have its plan modified instead, a design still to be discussed.
+    """
+
+    needed_m = 2 * orbit_radius_m + CONST.CLIMB_ORBIT_PAD_CLEARANCE_m
+    distance_m = distance_between(launch_wp, line_one_turn)
+
+    if distance_m < needed_m:
+        raise PlanRefused(Reason(
+            "geometry",
+            f"Line 1's first turn is {distance_m:.0f} m from the launch, but the climb orbit "
+            f"needs {needed_m:.0f} m there ({CONST.CLIMB_ORBIT_PAD_CLEARANCE_m:g} m clear of "
+            f"the pad, then the orbit's {2 * orbit_radius_m:g} m width), so the turn would "
+            f"fall inside it. A climb point or a smaller orbit radius, both settings from F-3, "
+            f"would fix it.",
+            setting="launch",
+            detail={"distance_m": distance_m, "needed_m": needed_m},
+        ))
+
+
 def _check_minimum_legs(waypoints: list, capture_distance_m):
     """
-    Raise if a leg between consecutive waypoints is shorter than the vehicle's capture
-    distance. The vehicle would move on before reaching the waypoint and skip it, camera
-    item and all. This is geometry, not weather: a sizing failure, like a grid too small
-    for three lines.
+    Refuse a plan with a leg between consecutive waypoints shorter than the vehicle's
+    capture distance. The vehicle would move on before reaching the waypoint and skip it,
+    camera item and all. This is geometry, not weather: a sizing failure, like a grid too
+    small for three lines. Since F-1 (WP-4) the caller hands it the legs actually flown,
+    from the climb point on.
     """
 
     for leg_start, leg_end in zip(waypoints, waypoints[1:]):
         leg_m = distance_between(leg_start, leg_end)
 
         if leg_m < capture_distance_m:
-            raise ValueError(
+            raise PlanRefused(Reason(
+                "geometry",
                 f"The leg from {leg_start.waypoint_ID} to {leg_end.waypoint_ID} is "
                 f"{leg_m:.1f} m, shorter than the vehicle's {capture_distance_m:.1f} m "
-                f"capture distance, so the vehicle would skip {leg_end.waypoint_ID}"
-            )
+                f"capture distance, so the vehicle would skip {leg_end.waypoint_ID}.",
+                detail={
+                    "from": leg_start.waypoint_ID, "to": leg_end.waypoint_ID,
+                    "leg_m": leg_m, "capture_distance_m": capture_distance_m,
+                },
+            ))
 
 
 def _join_words(words: list):
@@ -468,7 +497,7 @@ def _forecast_wind_figure(sustained_ms, gust_ms):
 
 
 def _pilot_notes(aircraft: Vehicle, mission_weather: Weather, design_wind_aloft_ms,
-                 handoff_reserve_min):
+                 handoff_reserve_min, entry_arrival_angle_deg, extra_notes=()):
     """
     The notes the RPIC reads with this plan, most urgent first. They report and never
     reject or reshape the plan (constraint 4):
@@ -477,8 +506,12 @@ def _pilot_notes(aircraft: Vehicle, mission_weather: Weather, design_wind_aloft_
          sustained wind or gust at 10 m, compared as NWS gives it and never scaled aloft
       2. weather that is not a forecast: no live forecast at all, or the fields NWS has no
          forecast for at the mission time, which weather.py filled with defaults
-      3. the operator hand-offs the plan budgets for
-      4. the final frame of each science line
+      3. a turn onto line 1 wider than Strat 1's cap, whose lead-in is sized at the cap,
+         so line 1's first images may be banked (F-1, WP-4)
+      4. any extra notes the caller passes, such as plan_mission's re-run on a different
+         engine version (F-1, WP-6)
+      5. the operator hand-offs the plan budgets for
+      6. the final frame of each science line
 
     A default never stands in for a forecast here. A wind that weather.py defaulted is not
     compared with the rating, and the note says it was not checked, because a defaulted
@@ -523,6 +556,13 @@ def _pilot_notes(aircraft: Vehicle, mission_weather: Weather, design_wind_aloft_
         if mission_weather.is_stale("windSpeed"):
             note += CONST.PILOT_NOTE_WIND_UNCHECKED
         notes.append(note)
+
+    if entry_arrival_angle_deg > CONST.STRAT1_MAX_ARRIVAL_deg:
+        notes.append(CONST.PILOT_NOTE_STRAT1_CAPPED.format(
+            arrival_deg=entry_arrival_angle_deg, cap_deg=CONST.STRAT1_MAX_ARRIVAL_deg
+        ))
+
+    notes.extend(extra_notes)
 
     if handoff_reserve_min > 0:
         notes.append(CONST.PILOT_NOTE_HANDOFF.format(reserve_min=handoff_reserve_min))
@@ -639,7 +679,8 @@ def build_candidate_plan(
     mission_weather: Weather,
     mission_azimuth,
     mission_sun_state,
-    candidate_name
+    candidate_name,
+    extra_notes=()
 ):
     """
     Put it all together: send the pre-established objects through the helpers and return
@@ -649,17 +690,24 @@ def build_candidate_plan(
       2. size the collection inset from the design wind, and reserve the transit and the
          takeoff and landing phases, so geo sizes the grid against what is left
       3. pick the best orientation (which builds the lawnmower grid through M1)
-      4. reorient the grid so the route starts at the corner closest to launch, then move
-         line 1's first turn waypoint back for the turn in from the transit (Strat 1)
-      5. classify each waypoint now that the orientation is final, and place the climb point
+      4. reorient the grid so the route starts at the corner closest to launch, place the
+         climb point, then move line 1's first turn waypoint back for the turn in from the
+         climb point (Strat 1)
+      5. classify each waypoint now that the orientation is final
       6. measure the real transit and the descent's overrun; if the flight does not fit,
          re-seed and repeat
       7-10. build the CandidatePlan and set its metrics, pilot notes, duration, margin
             and score
+
+    Since F-1 (WP-4) a plan the aircraft can't fly is refused, never built: PlanRefused
+    with a battery reason when no grid fits, or a geometry reason when the climb orbit
+    would hold line 1's first turn or a flown leg is shorter than the capture distance.
     """
 
-    # Step 1, generate the potential orientation candidates
+    # Step 1, generate the potential orientation candidates, and the launch and land
+    # waypoints from the request's sites (F-1, WP-6)
     mission_potential_orientations = _candidate_orientation(mission_azimuth)
+    launch_wp, land_wp, centre_wp = _site_waypoints(mission_request, mission_aircraft.vehicle_cruise_speed)
 
     # Step 2, size the collection inset, the straight at both ends of every line between
     # the turn waypoint and the camera. It comes from the plan's own aircraft and the
@@ -679,18 +727,25 @@ def build_candidate_plan(
 
     # Then size the TAKEOFF AND LANDING PHASES (K-4). The aircraft climbs in an orbit from
     # its transition height (from the pad, if it never transitions) to cruise altitude, so
-    # the climb costs its whole duration. It descends the same height along the approach,
-    # which costs time only where the approach is too short to hold it. Each of the two
-    # operator hand-offs, after takeoff and after the last waypoint, gets a reserve.
+    # the climb costs its whole duration. It descends to the transition height over the land
+    # point along the approach, which costs time only where the approach is too short to
+    # hold it. Each of the two operator hand-offs, after takeoff and after the last
+    # waypoint, gets a reserve.
     #
-    # Heights are AMSL. F-1 gives each launch and land point its own elevation; until then
-    # every pad sits at Terrace Point's, the same residual outputs._qgc_home carries.
+    # Heights are AMSL, and since F-1 (WP-6) each pad has its own elevation: the climb
+    # starts from the launch's and the descent ends at the land's. A boat launch that lands
+    # ashore climbs further than it descends. Two names, two heights, so neither comes to
+    # mean the other.
     transition_height_agl_m = _transition_height_agl_m(mission_aircraft)
-    vertical_floor_amsl_m = CONST.TERRACE_POINT_AMSL_m + (transition_height_agl_m or 0)
-    vertical_height_m = mission_request.altitude - vertical_floor_amsl_m
+    climb_height_m = mission_request.altitude - (
+        mission_request.launch_site.elevation_m + (transition_height_agl_m or 0)
+    )
+    descent_height_m = mission_request.altitude - (
+        mission_request.land_site.elevation_m + (transition_height_agl_m or 0)
+    )
 
-    climb_min = climb_duration_min(mission_aircraft, vertical_height_m)
-    descent_min = descent_duration_min(mission_aircraft, vertical_height_m)
+    climb_min = climb_duration_min(mission_aircraft, climb_height_m)
+    descent_min = descent_duration_min(mission_aircraft, descent_height_m)
     descent_distance_m = cruise_distance_m(mission_aircraft, descent_min)
     handoff_min = 2 * CONST.OPERATOR_HANDOFF_RESERVE_min
 
@@ -702,11 +757,13 @@ def build_candidate_plan(
     #
     # geo.make_lawnmower_grid_through_m1 takes a centre, an orientation and a distance --
     # it does not know where launch is and must not learn, so this subtraction belongs to
-    # the hub. The seed is 2 * d(launch, M1); measured against the real entry/exit corners
-    # it comes out accurate to ~0.40% at the Terrace Point geometry, so one pass is
-    # normally enough and no fixed-point loop is warranted.
-    predicted_transit_budget_m = 2 * distance_between(
-        mission_request.launch_wp, mission_request.m1_wp
+    # the hub. The seed runs out to the centre and back to the land point (F-1, WP-4), so a
+    # boat launch that lands ashore pays for the landing leg it will fly. Measured against
+    # the real entry/exit corners it comes out within ~1% at the Terrace Point geometry, so
+    # one pass is normally enough.
+    predicted_transit_budget_m = (
+        distance_between(mission_request.launch_site, mission_request.centre_site)
+        + distance_between(mission_request.centre_site, mission_request.land_site)
     )
 
     grid_budget_m = mission_aircraft_endurance_m - predicted_transit_budget_m - phase_reserve_m
@@ -715,42 +772,80 @@ def build_candidate_plan(
     # the transit and phases it MEASURED rather than the ones it estimated. The pass failed
     # because grid + transit + phases exceeded the battery, so the new budget is smaller
     # than the grid that just failed: grid_budget_m strictly shrinks every pass and the
-    # loop cannot spin. If it shrinks below a 3-line grid, geo
-    # raises -- the honest answer that no grid fits this launch point, which is a sizing
-    # failure and not a weather veto.
-    for _fit_pass in range(CONST.TRANSIT_FIT_MAX_PASSES):
+    # loop cannot spin. If nothing is left for a grid, or too little for three lines, the
+    # plan is refused: no grid fits this launch point, a sizing failure and not a weather
+    # veto.
+    for fit_pass in range(1, CONST.TRANSIT_FIT_MAX_PASSES + 1):
+
+        if grid_budget_m <= 0:
+            raise PlanRefused(Reason(
+                "battery",
+                f"The flight to and from the grid, with the takeoff and landing, needs "
+                f"{mission_aircraft_endurance_m - grid_budget_m:.0f} m of the aircraft's "
+                f"{mission_aircraft_endurance_m:.0f} m of usable distance, which leaves "
+                f"nothing for a grid. Launch or land nearer the centre.",
+                detail={
+                    "usable_distance_m": mission_aircraft_endurance_m,
+                    "grid_budget_m": grid_budget_m,
+                },
+            ))
 
         # Step 3, pick the winning orientation AND reuse the grid the picker built
-        (
-            mission_orientation,
-            mission_orientation_score,
-            flight_lines,
-            route_points,
-            metrics,
-        ) = _pick_best_orientation(
-            mission_potential_orientations,
-            mission_azimuth,
-            mission_request,
-            payload,
-            grid_budget_m,
-            collection_inset_m,
-        )
+        try:
+            (
+                mission_orientation,
+                mission_orientation_score,
+                flight_lines,
+                route_points,
+                metrics,
+            ) = _pick_best_orientation(
+                mission_potential_orientations,
+                mission_azimuth,
+                mission_request,
+                payload,
+                grid_budget_m,
+                collection_inset_m,
+            )
+        except GridDoesNotFit:
+            raise PlanRefused(Reason(
+                "battery",
+                f"After the flight to and from the grid, with the takeoff and landing, "
+                f"{grid_budget_m:.0f} m of the aircraft's {mission_aircraft_endurance_m:.0f} m "
+                f"of usable distance is left, too little for the smallest grid. Launch or "
+                f"land nearer the centre.",
+                detail={
+                    "usable_distance_m": mission_aircraft_endurance_m,
+                    "grid_budget_m": grid_budget_m,
+                },
+            )) from None
 
         # Step 4, reorient the grid so the route starts at the corner closest to launch
         route_shapely_waypoints, m1_index = _reorient_to_launch(
             route_points, metrics["m1_route_index"], mission_request.launch_point
         )
 
+        # Step 4 continued, the climb point: the request's, or by default one toward line
+        # 1's first turn as geo placed it (F-1, WP-4). It comes before Strat 1, which
+        # measures the turn onto line 1 from it, and the default orbit must not hold that
+        # turn.
+        if mission_request.climb_wp is None:
+            _check_climb_orbit_clears_line_one(
+                launch_wp, route_shapely_waypoints[0], CONST.CLIMB_ORBIT_RADIUS_m
+            )
+            climb_waypoint = _default_climb_waypoint(
+                launch_wp,
+                route_shapely_waypoints[0],
+                mission_request.altitude,
+                mission_aircraft.vehicle_cruise_speed
+            )
+        else:
+            climb_waypoint = mission_request.climb_wp
+
         # Step 4 continued, Strat 1. It needs the final entry corner, so it runs after the
         # reorientation, and before Step 6 measures the transit and the bearings from it.
-        if mission_request.climb_wp is None:
-            arrival_origin = mission_request.launch_point
-        else:
-            arrival_origin = mission_request.climb_wp.point
-
         route_shapely_waypoints, line_one_pushback_m, entry_arrival_angle_deg = _apply_entry_pushback(
             route_shapely_waypoints,
-            arrival_origin,
+            climb_waypoint.point,
             mission_aircraft,
             mission_request.design_wind_aloft_ms
         )
@@ -760,23 +855,11 @@ def build_candidate_plan(
         mission_route_list_classified = _classify_waypoints(
             route_shapely_waypoints,
             m1_index,
-            mission_request.launch_wp,
-            mission_request.land_wp,
+            launch_wp,
+            land_wp,
             mission_request.altitude,
             mission_aircraft.vehicle_cruise_speed
         )
-
-        # Step 5 continued, the climb point: the request's, or by default one on the
-        # departure bearing, in line with line 1's first waypoint.
-        if mission_request.climb_wp is None:
-            climb_waypoint = _default_climb_waypoint(
-                mission_request.launch_wp,
-                mission_route_list_classified[1],
-                mission_request.altitude,
-                mission_aircraft.vehicle_cruise_speed
-            )
-        else:
-            climb_waypoint = mission_request.climb_wp
 
         # Step 6, measure the transit that was ACTUALLY planned, now that the route has
         # been reoriented and the pad waypoints are in it.
@@ -790,19 +873,19 @@ def build_candidate_plan(
         # to the flight, and lets the re-seed below pay for it. The orbit itself adds time,
         # the climb, but no distance.
         true_outbound_non_grid_transit_m = (
-            distance_between(mission_request.launch_wp, climb_waypoint)
+            distance_between(launch_wp, climb_waypoint)
             + distance_between(climb_waypoint, mission_route_list_classified[1])
             + line_one_pushback_m
         )
         true_returning_non_grid_transit_m = distance_between(
-            mission_route_list_classified[-2], mission_request.land_wp
+            mission_route_list_classified[-2], land_wp
         )
 
         # The aircraft leaves the pad for the climb point.
-        departure_bearing_deg = bearing_between(mission_request.launch_wp, climb_waypoint)
+        departure_bearing_deg = bearing_between(launch_wp, climb_waypoint)
 
         approach_bearing_deg = bearing_between(
-            mission_route_list_classified[-2], mission_request.land_wp
+            mission_route_list_classified[-2], land_wp
         )
 
         true_non_grid_transit_m = (
@@ -817,7 +900,7 @@ def build_candidate_plan(
         # Whatever that leg is too short to hold is lost before the transition, on top of
         # the route.
         descent_overrun_time_min = descent_overrun_min(
-            mission_aircraft, vertical_height_m, true_returning_non_grid_transit_m
+            mission_aircraft, descent_height_m, true_returning_non_grid_transit_m
         )
 
         phase_reserve_m = cruise_distance_m(
@@ -874,14 +957,22 @@ def build_candidate_plan(
         climb_min, descent_min, descent_distance_m, descent_overrun_time_min, handoff_min
     )
 
+    candidate_plan.set_fit_passes(fit_pass)
+
+    candidate_plan.set_site_waypoints(launch_wp, land_wp, centre_wp)
+
+    candidate_plan.set_phase_heights(climb_height_m, descent_height_m)
+
     candidate_plan.set_pilot_notes(_pilot_notes(
         mission_aircraft, mission_weather, mission_request.design_wind_aloft_ms,
-        CONST.OPERATOR_HANDOFF_RESERVE_min
+        CONST.OPERATOR_HANDOFF_RESERVE_min, entry_arrival_angle_deg, extra_notes
     ))
 
     # A vehicle that captures its waypoints early must never be handed a leg it would skip.
+    # The legs flown run from the climb point: the leg from the pad is the takeoff, not a
+    # waypoint the vehicle captures (F-1, WP-4).
     if capture_distance_m is not None:
-        _check_minimum_legs(mission_route_list_classified, capture_distance_m)
+        _check_minimum_legs([climb_waypoint] + mission_route_list_classified[1:], capture_distance_m)
 
     # Step 9, calculate the duration of the flight in minutes and then send it to the
     # candidate. This consumes the TOTAL flight distance, not the grid figure -- that
@@ -925,15 +1016,15 @@ def build_candidate_plan(
 def plan_default_mission(candidate_name, mission_datetime=None,
                          design_wind_aloft_ms=CONST.DEFAULT_DESIGN_WIND_ALOFT_ms):
     """
-    Public wrapper for flight_plan_maker.py, so the entry point never reaches into internals.
-    Builds the default mission for mission_datetime (or the module default), planned for
-    design_wind_aloft_ms, the wind at flight altitude in m/s.
+    The default mission for mission_datetime (or the module default), planned for
+    design_wind_aloft_ms, the wind at flight altitude in m/s: the built-in S3 from the
+    built-in Terrace Point, around M1. Since F-1 (WP-6) plan_mission is the hub's entry from
+    settings, and the entry point's since WP-8. This stays as a thin wrapper for the suite.
     """
 
     # With no datetime, fall back to the module-level V2 default so a plan can be
     # built from just a name (keeps the V1-era one-arg call sites working). The
-    # sun resolver only defaults the STRING inputs; a None datetime object must be
-    # caught here.
+    # sun resolver has no defaults of its own, so a None datetime is caught here.
     if mission_datetime is None:
         mission_datetime = DEFAULT_MISSION_DATETIME
 
@@ -952,3 +1043,119 @@ def plan_default_mission(candidate_name, mission_datetime=None,
         mission_sun_state=sun_state,
         candidate_name=candidate_name
     )
+
+
+"""
+PLANNING FROM SETTINGS (F-1, WP-6)
+"""
+
+
+def _collect(reasons, call, *args):
+    # The result of call(*args), or None with its refusal's reasons added to `reasons`.
+    try:
+        return call(*args)
+    except PlanRefused as refused:
+        reasons.extend(refused.reasons)
+        return None
+
+
+def _resolved_reasons(resolved, aircraft_record):
+    """
+    Why a re-run of a resolved-settings file can't go ahead, as a list of Reasons: the block
+    doesn't record what a run writes, or the aircraft's profile isn't the one the settings
+    were written for (its fingerprint changed). aircraft_record is None when the aircraft
+    itself didn't load; the block's shape is still checked, so every problem is collected.
+    Empty when the re-run can go ahead.
+    """
+
+    profiles = resolved.get("profiles")
+    recorded = profiles.get("aircraft") if isinstance(profiles, dict) else None
+    if (
+        not isinstance(resolved.get("engine_version"), str)
+        or not isinstance(recorded, dict)
+        or not isinstance(recorded.get("sha256"), str)
+    ):
+        return [Reason(
+            "invalid_input",
+            "The resolved block doesn't record the engine version and the aircraft's "
+            "fingerprint, as a run writes them, so this re-run can't be checked.",
+            detail={"key": "resolved"},
+        )]
+
+    if aircraft_record is not None and recorded["sha256"] != aircraft_record["sha256"]:
+        return [Reason(
+            "invalid_input",
+            f"The aircraft profile {aircraft_record['ref']} isn't the one these settings were "
+            f"written for: its fingerprint has changed since, so this re-run wouldn't make "
+            f"the same plan. Remove the resolved block to plan afresh.",
+            setting="aircraft",
+            detail={"recorded_sha256": recorded["sha256"], "sha256": aircraft_record["sha256"]},
+        )]
+    return []
+
+
+def plan_mission(settings):
+    """
+    The hub's entry since F-1 (WP-6): the plan the resolved settings describe, `settings`
+    being a settings.MissionSettings. It loads the sites and resolves the launch, the land
+    (the launch's site unless given) and the centre, loads the aircraft, and resolves the
+    takeoff time in its zone. Every bad input among them is collected, then refused at once.
+    On a re-run of a resolved-settings file, a changed aircraft profile is refused too, and
+    a different engine version adds a pilot note. Planning itself stops at its first
+    refusal (build_candidate_plan). The plan carries the settings and the aircraft's record.
+    """
+
+    reasons = []
+
+    sites = _collect(reasons, load_sites, settings.value("sites"))
+    places = {}
+    if sites is not None:
+        places["launch"] = _collect(reasons, resolve_place, settings.value("launch"), sites, "launch")
+        # A land that only followed the launch is the launch's site, and shares its fate.
+        if settings.source("land") == "default":
+            places["land"] = places["launch"]
+        else:
+            places["land"] = _collect(reasons, resolve_place, settings.value("land"), sites, "land")
+        places["centre"] = _collect(reasons, resolve_place, settings.value("centre"), sites, "centre")
+
+    loaded = _collect(reasons, load_aircraft, settings.value("aircraft"))
+    mission_datetime = _collect(
+        reasons, resolve_mission_datetime,
+        settings.value("date"), settings.value("time"), settings.value("timezone"),
+    )
+
+    if settings.resolved is not None:
+        reasons.extend(_resolved_reasons(settings.resolved, loaded[1] if loaded is not None else None))
+
+    if reasons:
+        raise PlanRefused(*reasons)
+
+    # Every input resolved, or a reason would have been collected above.
+    assert loaded is not None and mission_datetime is not None
+    launch_site, land_site, centre_site = places["launch"], places["land"], places["centre"]
+    assert launch_site is not None and land_site is not None and centre_site is not None
+    aircraft, aircraft_record = loaded
+
+    extra_notes = []
+    if settings.resolved is not None and settings.resolved["engine_version"] != CONST.ENGINE_VERSION:
+        extra_notes.append(CONST.PILOT_NOTE_ENGINE_VERSION_CHANGED.format(
+            settings_version=settings.resolved["engine_version"], engine_version=CONST.ENGINE_VERSION
+        ))
+
+    sun_state, mission_request, weather_state, sun_az = _build_dated_objects(
+        mission_datetime, settings.value("design_wind_ms"), launch_site, land_site, centre_site
+    )
+
+    plan = build_candidate_plan(
+        mission_aircraft=aircraft,
+        mission_aircraft_endurance_m=max_planned_distance_m(aircraft, CONST.RTH_SEED_RESERVE_FRACTION),
+        payload=_Calypso_payload,
+        mission_request=mission_request,
+        mission_weather=weather_state,
+        mission_azimuth=sun_az,
+        mission_sun_state=sun_state,
+        candidate_name=settings.value("name"),
+        extra_notes=extra_notes,
+    )
+    plan.set_mission_inputs(settings, {"aircraft": aircraft_record})
+    return plan

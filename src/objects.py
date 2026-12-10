@@ -423,6 +423,15 @@ class Weather:
 
     # Getters (the values mostly come from the NWS API):
 
+    # Where the weather is for: the plan's launch point until F-5 (F-1, WP-6).
+    @property
+    def latitude(self):
+        return self._latitude
+
+    @property
+    def longitude(self):
+        return self._longitude
+
     @property
     def cloud_cover(self):
         return self._cloud_cover_pct
@@ -644,32 +653,35 @@ class Waypoint:
 
 class MissionRequest:
     """
-    One mission's request: launch, land and M1 waypoints, altitude, datetime and design
+    One mission's request: the launch, land and centre sites, altitude, datetime and design
     wind. It no longer holds line length, grid width, etc.; the grid is sized from the
     budget.
+
+    Since F-1 (WP-6) the places are Sites, each with its own elevation, in place of the
+    three waypoints the request used to carry. planner builds the launch and land waypoints
+    from them.
 
     design_wind_aloft_ms is the wind at flight altitude the RPIC plans for. It sizes the
     straight each line needs after a turn before the camera starts. It is a planning input,
     never the forecast (constraint 4), and it is never a 10 m wind.
 
     climb_waypoint is where a vehicle that climbs in an orbit, such as the S3, circles up to
-    mission altitude. None means planner places the default (Step K-4); nothing reads it
-    yet.
+    mission altitude. None means planner places the default (Step K-4).
+
+    require_m1_overflight is stored for F-4's overfly_centre and read by nothing yet.
     """
 
     def __init__(
         self,
         mission_name,
-        launch_waypoint,
-        land_waypoint,
-        m1_waypoint,
+        launch_site,
+        land_site,
+        centre_site,
         altitude_m,
         valid_time: datetime,
         design_wind_aloft_ms,
         require_m1_overflight=True,
-        grid_orientation_deg=None,
         notes=None,
-        included_target_waypoints=None,
         climb_waypoint=None,
     ):
 
@@ -679,37 +691,40 @@ class MissionRequest:
             raise ValueError("design_wind_aloft_ms cannot be negative")
 
         self._mission_name = mission_name
-        self._launch_waypoint = launch_waypoint
-        self._land_waypoint = land_waypoint
-        self._m1_waypoint = m1_waypoint
+        self._launch_site = launch_site
+        self._land_site = land_site
+        self._centre_site = centre_site
         self._altitude_m = altitude_m
         self._date = valid_time
         self._design_wind_aloft_ms = design_wind_aloft_ms
         self._require_M1_overflight = require_m1_overflight
-        self._grid_orientation_deg = grid_orientation_deg
         self._notes = notes
-        self._included_target_waypoints = included_target_waypoints
         self._climb_waypoint = climb_waypoint
 
     @property
     def day_of_year(self):
         return self._date.timetuple().tm_yday
 
+    # The takeoff instant, tz-aware in UTC (F-1, WP-8: the summary and --json show it).
+    @property
+    def valid_time(self):
+        return self._date
+
+    @property
+    def launch_site(self):
+        return self._launch_site
+
+    @property
+    def land_site(self):
+        return self._land_site
+
+    @property
+    def centre_site(self):
+        return self._centre_site
+
     @property
     def launch_point(self):
-        return self._launch_waypoint.point
-
-    @property
-    def land_point(self):
-        return self._land_waypoint.point
-
-    @property
-    def target_point(self):
-
-        if self._included_target_waypoints is not None:
-            return [wp.point for wp in self._included_target_waypoints]
-
-        return []
+        return self._launch_site.point
 
     @property
     def altitude(self):
@@ -718,26 +733,6 @@ class MissionRequest:
     @property
     def design_wind_aloft_ms(self):
         return self._design_wind_aloft_ms
-
-    @property
-    def grid_orientation(self):
-        return self._grid_orientation_deg
-
-    @property
-    def desired_heading(self):
-        return self._grid_orientation_deg
-
-    @property
-    def launch_wp(self):
-        return self._launch_waypoint
-
-    @property
-    def land_wp(self):
-        return self._land_waypoint
-
-    @property
-    def m1_wp(self):
-        return self._m1_waypoint
 
     @property
     def climb_wp(self):
@@ -828,6 +823,16 @@ class CandidatePlan:
         self._handoff_reserve_min = None
 
         self._pilot_notes = ()
+
+        self._fit_passes = None
+
+        self._launch_waypoint = None
+        self._land_waypoint = None
+        self._centre_waypoint = None
+        self._climb_height_m = None
+        self._descent_height_m = None
+        self._settings = None
+        self._profiles = None
 
     # Properties:
 
@@ -999,6 +1004,49 @@ class CandidatePlan:
     @property
     def pilot_notes(self):
         return self._pilot_notes
+
+    # How many passes of planner's fit loop the plan took (F-1, WP-4): 1 when the transit
+    # seed was enough, more when the loop re-seeded with the transit it measured.
+    @property
+    def fit_passes(self):
+        return self._fit_passes
+
+    # F-1 (WP-6): the waypoints planner built from the request's sites. The launch and land
+    # waypoints are the route's own first and last; the centre's is the M1 marker the
+    # outputs draw, and is not flown.
+    @property
+    def launch_waypoint(self):
+        return self._launch_waypoint
+
+    @property
+    def land_waypoint(self):
+        return self._land_waypoint
+
+    @property
+    def centre_waypoint(self):
+        return self._centre_waypoint
+
+    # The climb runs up from the launch's elevation plus the transition height, and the
+    # descent down to the land's: two heights, because a boat launch that lands ashore has two
+    # floors (F-1, WP-6).
+    @property
+    def climb_height_m(self):
+        return self._climb_height_m
+
+    @property
+    def descent_height_m(self):
+        return self._descent_height_m
+
+    # What the plan was made from (F-1, WP-6): the resolved settings (a
+    # settings.MissionSettings) and each profile's record, {"ref", "name", "sha256"}. None
+    # for a plan built without settings, such as plan_default_mission's.
+    @property
+    def settings(self):
+        return self._settings
+
+    @property
+    def profiles(self):
+        return self._profiles
 
     # V2C-2 viewing geometry + RTH assessment. STORED FOR REPORTING ONLY -- outputs and
     # the terminal summary read these. validator, when it is written, must NOT: it has to
@@ -1188,6 +1236,26 @@ class CandidatePlan:
         self._pilot_notes = tuple(pilot_notes)
         return
 
+    def set_fit_passes(self, fit_passes):
+        self._fit_passes = fit_passes
+        return
+
+    def set_site_waypoints(self, launch_waypoint, land_waypoint, centre_waypoint):
+        self._launch_waypoint = launch_waypoint
+        self._land_waypoint = land_waypoint
+        self._centre_waypoint = centre_waypoint
+        return
+
+    def set_phase_heights(self, climb_height_m, descent_height_m):
+        self._climb_height_m = climb_height_m
+        self._descent_height_m = descent_height_m
+        return
+
+    def set_mission_inputs(self, settings, profiles):
+        self._settings = settings
+        self._profiles = dict(profiles)
+        return
+
     # V2C-2 setters for the viewing geometry and RTH figures (reporting only):
 
     def set_aircraft_feasible(self, feasibility):
@@ -1216,12 +1284,13 @@ class Site:
     
     def __init__(
         self,
-        name: str,
+        name: str | None,
         latitude,
         longitude,
         elevation_m,
         label=None
     ):
+        # A "lat,lon,elevation_m" place has no name (WP-2), so None is a real value here.
         self._name = name
         
         if not -90 <= latitude <= 90:

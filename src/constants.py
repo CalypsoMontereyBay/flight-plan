@@ -391,6 +391,8 @@ EXTENSION_PLAN = "plan"
 
 EXTENSION_XML = "xml"  # BlackSwift's flight plans (Step K-5).
 
+EXTENSION_SETTINGS = "settings.json"  # A run's resolved settings, a valid mission file (Step F-1, WP-7).
+
 # Printed with every terminal summary, and owed to the pilot-notes document once it exists.
 # Every stop item fires one final frame, as QGC writes it (see roundtrip_qgc.plan). Nobody
 # has checked that frame's glint or the aircraft's attitude as it leaves the line, so the

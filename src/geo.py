@@ -41,6 +41,14 @@ import constants as CONST
 WGS84_GEOD = Geod(ellps="WGS84")
 
 
+class GridDoesNotFit(ValueError):
+    """
+    No grid of three lines or more fits the distance geo was handed (F-1, WP-4). It is its
+    own class so planner can turn exactly this into a battery refusal, and no other
+    ValueError.
+    """
+
+
 def _as_point(point):
     if isinstance(point, Point):
         return point
@@ -428,4 +436,6 @@ def make_lawnmower_grid_through_m1(center_point, grid_orientation_deg, usable_di
 
         total_lines -= 2  # preserve odd parity
 
-    raise ValueError("Usable endurance distance is too small for a V1 grid")
+    raise GridDoesNotFit(
+        f"{usable_distance_m:.0f} m is too small for a grid of three lines at this altitude and inset"
+    )

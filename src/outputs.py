@@ -31,6 +31,7 @@ import matplotlib
 matplotlib.use("Agg")  # the PNG backend must be selected BEFORE pyplot is imported
 import matplotlib.pyplot as plt
 import simplekml
+from simplekml.base import Kmlable
 
 import constants as CONST
 from objects import CandidatePlan, Waypoint
@@ -107,9 +108,19 @@ def _segment_builder(route: list):
     return segments
 
 
-def _output_path(plan_name: str, extension: str, out_dir: str = "EMPTY"):
+def run_stamp():
+    """
+    The timestamp a run's files share: now, to the second (F-1, WP-7). The entry point makes
+    one and hands it to every writer, so a run's files never straddle a second.
+    """
+
+    return datetime.now().strftime("%Y%m%d-%H%M%S")
+
+
+def _output_path(plan_name: str, extension: str, out_dir: str = "EMPTY", stamp=None):
     """
     Build a timestamped output path, creating the output directory if it does not exist.
+    The stamp is the run's (run_stamp), or now when none is given.
     """
 
     # "EMPTY" is the sentinel for "caller gave no directory" -> fall back to the
@@ -120,12 +131,7 @@ def _output_path(plan_name: str, extension: str, out_dir: str = "EMPTY"):
     # Always make sure the resolved directory exists (idempotent).
     Path(out_dir).mkdir(parents=True, exist_ok=True)
 
-    # gets the current date and time after establishing it
-    curr_datetime = datetime.now()
-
-    curr_date_str = curr_datetime.strftime("%Y%m%d-%H%M%S")
-
-    output_path = f"{out_dir}/{plan_name}_{curr_date_str}.{extension}"
+    output_path = f"{out_dir}/{plan_name}_{stamp or run_stamp()}.{extension}"
 
     return output_path
 
@@ -172,39 +178,51 @@ def _route_extent(route: list):
         return (min(lons), max(lons), min(lats), max(lats))
 
 
+def _site_waypoints(plan: CandidatePlan):
+    """
+    The plan's launch, land and centre waypoints, which planner builds from the request's
+    sites and sets on every plan (F-1, WP-6). A plan without them wasn't made by planner.
+    """
+
+    launch_wp, land_wp, centre_wp = plan.launch_waypoint, plan.land_waypoint, plan.centre_waypoint
+    if launch_wp is None or land_wp is None or centre_wp is None:
+        raise ValueError("The plan has no site waypoints; only a plan planner built can be drawn.")
+    return launch_wp, land_wp, centre_wp
+
+
 def _poi_markers(plan: CandidatePlan):
     """
     The launch, land and M1 points of interest as (action, lon, lat, alt) tuples.
     """
 
-    mission_req = plan.mission_request
+    launch_wp, land_wp, centre_wp = _site_waypoints(plan)
 
     poi_list = []
 
     poi_list.append(
         (
-            mission_req.launch_wp.action,
-            mission_req.launch_wp.longitude,
-            mission_req.launch_wp.latitude,
-            mission_req.launch_wp.altitude,
+            launch_wp.action,
+            launch_wp.longitude,
+            launch_wp.latitude,
+            launch_wp.altitude,
         )
     )
 
     poi_list.append(
         (
-            mission_req.land_wp.action,
-            mission_req.land_wp.longitude,
-            mission_req.land_wp.latitude,
-            mission_req.land_wp.altitude,
+            land_wp.action,
+            land_wp.longitude,
+            land_wp.latitude,
+            land_wp.altitude,
         )
     )
 
     poi_list.append(
         (
-            mission_req.m1_wp.action,
-            mission_req.m1_wp.longitude,
-            mission_req.m1_wp.latitude,
-            mission_req.m1_wp.altitude,
+            centre_wp.action,
+            centre_wp.longitude,
+            centre_wp.latitude,
+            centre_wp.altitude,
         )
     )
 
@@ -252,7 +270,7 @@ def _sun_vector(sun_az_deg, length, latitude_deg):
     return (dx, dy)
 
 
-def write_kml(plan: CandidatePlan, out_dir: str = "EMPTY"):
+def write_kml(plan: CandidatePlan, out_dir: str = "EMPTY", stamp=None):
     """
     Write the plan's route and points of interest as a KML, and return its path.
 
@@ -262,9 +280,16 @@ def write_kml(plan: CandidatePlan, out_dir: str = "EMPTY"):
     human/Google Earth review.
     """
 
+    launch_wp, land_wp, centre_wp = _site_waypoints(plan)
+
     # Section #1: Prep -- establish the kml, get the route list, the line segments, and
     # the output path.
 
+    # simplekml numbers every element from a counter that lasts the whole Python process, so
+    # a second KML made in the same process would get different ids. Restarting it makes the
+    # file a function of the plan alone, the same however many plans came before (F-1, WP-9:
+    # CLI and mission file must write identical files).
+    Kmlable._globalid = 0
     kml = simplekml.Kml()
 
     route = _route_coords(plan)
@@ -273,7 +298,7 @@ def write_kml(plan: CandidatePlan, out_dir: str = "EMPTY"):
     # _route_coords -- NOT raw Waypoint objects (those aren't subscriptable).
     segments = _segment_builder(route)
 
-    path = _output_path(plan.name, CONST.EXTENSION_KML, out_dir)
+    path = _output_path(plan.name, CONST.EXTENSION_KML, out_dir, stamp)
 
     # Section #2: Set the document name and metadata
 
@@ -312,34 +337,34 @@ def write_kml(plan: CandidatePlan, out_dir: str = "EMPTY"):
     # Section #4: Markers at POIs
 
     # Establish each POI
-    launch_marker = kml.newpoint(name=plan.mission_request.launch_wp.action)
+    launch_marker = kml.newpoint(name=launch_wp.action)
 
-    land_marker = kml.newpoint(name=plan.mission_request.land_wp.action)
+    land_marker = kml.newpoint(name=land_wp.action)
 
-    m1_marker = kml.newpoint(name=plan.mission_request.m1_wp.action)
+    m1_marker = kml.newpoint(name=centre_wp.action)
 
     # Set the coordinates and altitude of each POI
     launch_marker.coords = [  # pyright: ignore[reportAttributeAccessIssue]
         (
-            plan.mission_request.launch_wp.longitude,
-            plan.mission_request.launch_wp.latitude,
-            plan.mission_request.launch_wp.altitude,
+            launch_wp.longitude,
+            launch_wp.latitude,
+            launch_wp.altitude,
         )
     ]
 
     land_marker.coords = [  # pyright: ignore[reportAttributeAccessIssue]
         (
-            plan.mission_request.land_wp.longitude,
-            plan.mission_request.land_wp.latitude,
-            plan.mission_request.land_wp.altitude,
+            land_wp.longitude,
+            land_wp.latitude,
+            land_wp.altitude,
         )
     ]
 
     m1_marker.coords = [  # pyright: ignore[reportAttributeAccessIssue]
         (
-            plan.mission_request.m1_wp.longitude,
-            plan.mission_request.m1_wp.latitude,
-            plan.mission_request.m1_wp.altitude,
+            centre_wp.longitude,
+            centre_wp.latitude,
+            centre_wp.altitude,
         )
     ]
 
@@ -375,11 +400,13 @@ def write_kml(plan: CandidatePlan, out_dir: str = "EMPTY"):
     return path
 
 
-def write_png(plan: CandidatePlan, out_dir: str = "EMPTY"):
+def write_png(plan: CandidatePlan, out_dir: str = "EMPTY", stamp=None):
     """
     Draw the plan as a PNG for the RPIC, and return its path. Same spine as write_kml;
     the only differences are output-type dependent.
     """
+
+    _, _, centre_wp = _site_waypoints(plan)
 
     # Step 0, establish the png infrastructure by calling the helpers
 
@@ -387,7 +414,7 @@ def write_png(plan: CandidatePlan, out_dir: str = "EMPTY"):
 
     segments = _segment_builder(route)
 
-    path = _output_path(plan.name, CONST.EXTENSION_PNG, out_dir)
+    path = _output_path(plan.name, CONST.EXTENSION_PNG, out_dir, stamp)
 
     pois = _poi_markers(plan)
 
@@ -462,26 +489,26 @@ def write_png(plan: CandidatePlan, out_dir: str = "EMPTY"):
     dx, dy = _sun_vector(
         sun_az,
         length=(0.15 * span),
-        latitude_deg=plan.mission_request.m1_wp.latitude,
+        latitude_deg=centre_wp.latitude,
     )
 
     axes.annotate(
         "",
         xy=(
-            (plan.mission_request.m1_wp.longitude + dx),
-            (plan.mission_request.m1_wp.latitude + dy),
+            (centre_wp.longitude + dx),
+            (centre_wp.latitude + dy),
         ),
         xytext=(
-            plan.mission_request.m1_wp.longitude,
-            plan.mission_request.m1_wp.latitude,
+            centre_wp.longitude,
+            centre_wp.latitude,
         ),
         arrowprops=dict(color="orange", width=2),
     )
 
     # text() needs (x, y, string); anchor the label at the sun-arrow tip.
     axes.text(
-        plan.mission_request.m1_wp.longitude + dx,
-        plan.mission_request.m1_wp.latitude + dy,
+        centre_wp.longitude + dx,
+        centre_wp.latitude + dy,
         f"sun azimuth: {sun_az:.0f} deg",
         color="orange",
     )
@@ -696,19 +723,16 @@ def _qgc_item(item, jump_id, is_vtol):
     return qgc_item
 
 
-def _qgc_home(items):
+def _qgc_home(plan: CandidatePlan):
     """
-    The plan's home position. Home is wherever THIS plan takes off -- never a fixed site,
-    so a boat launch gets its own home. The altitude is the pad's AMSL; Step F makes launch
-    elevation part of the launch point.
+    The plan's home position: its own launch site's latitude, longitude and elevation above
+    sea level (F-1, WP-7). Home is wherever THIS plan launches -- never a fixed site, so a
+    boat launch gets its own home and its own deck height. It comes from the launch site,
+    not the takeoff item, which F-2 moves 300 m out for a VTOL.
     """
 
-    takeoff = next((i for i in items if i["Keyword"] == "takeoff"), None)
-
-    if takeoff is None:
-        raise ValueError("No takeoff item, therefore no home position")
-
-    return [takeoff["Latitude"], takeoff["Longitude"], CONST.TERRACE_POINT_AMSL_m]
+    launch_site = plan.mission_request.launch_site
+    return [launch_site.latitude, launch_site.longitude, launch_site.elevation_m]
 
 
 def _serialize_qgc(plan: CandidatePlan, items):
@@ -730,7 +754,7 @@ def _serialize_qgc(plan: CandidatePlan, items):
             "hoverSpeed": plan.aircraft.hover_speed_ms,
             # doJumpId is position in THIS file: 1-based, contiguous
             "items": [_qgc_item(item, n, is_vtol) for n, item in enumerate(items, start=1)],
-            "plannedHomePosition": _qgc_home(items),
+            "plannedHomePosition": _qgc_home(plan),
             "vehicleType": plan.aircraft.vehicle_type,
             "version": CONST._QGC_MISSION_VERSION
         },
@@ -739,19 +763,86 @@ def _serialize_qgc(plan: CandidatePlan, items):
     }
 
 
-def write_qgc_plan(plan: CandidatePlan, out_dir: str = "EMPTY"):
+def write_qgc_plan(plan: CandidatePlan, out_dir: str = "EMPTY", stamp=None):
     """
     Write the plan as a QGC .plan file, and return its path.
     """
 
-    path = _output_path(plan.name, CONST.EXTENSION_PLAN, out_dir)
-
     flight_plan = _serialize_qgc(plan, _plan_items(plan))
 
     # QGC's own formatting (sorted keys, 4-space indent) keeps a diff against a QGC
-    # re-export readable. allow_nan=False: a stray NaN is not valid JSON.
+    # re-export readable. allow_nan=False: a stray NaN is not valid JSON. The text is made
+    # before the file is opened, so a failure leaves no half-written file (F-1, WP-7).
+    text = json.dumps(flight_plan, indent=4, sort_keys=True, allow_nan=False) + "\n"
+    path = _output_path(plan.name, CONST.EXTENSION_PLAN, out_dir, stamp)
+
     with open(path, "w", encoding="utf-8") as plan_file:
-        json.dump(flight_plan, plan_file, indent=4, sort_keys=True, allow_nan=False)
-        plan_file.write("\n")
+        plan_file.write(text)
+
+    return path
+
+
+"""
+SECTION 3: THE RESOLVED SETTINGS (F-1, WP-7)
+"""
+
+
+def _place_text(site):
+    # "lat,lon,elevation_m" in Python's shortest exact text. profiles keeps every site number
+    # in one form (a whole number as an int), so it reads back as the same numbers and a re-run
+    # writes the same text again.
+    return f"{site.latitude},{site.longitude},{site.elevation_m}"
+
+
+def resolved_settings(plan: CandidatePlan):
+    """
+    The plan's resolved settings as a mission file (F-1, WP-7, decision 6): every setting's
+    value, then the one reserved key, resolved. Feeding it back with --mission makes the same
+    plan.
+
+    - The places are written as "lat,lon,elevation_m" from the sites the plan used, so a
+      later edit to a site file can't change a re-run, and sites is written empty, because
+      nothing needs the files any more.
+    - The aircraft is written by reference, and resolved records each profile as
+      {"ref", "name", "sha256"}, so a private profile's numbers never leave the machine.
+    - resolved also holds the engine version, the settings that were given (not defaulted),
+      and the places as they were named.
+    """
+
+    settings = plan.settings
+    if settings is None or plan.profiles is None:
+        raise ValueError("Only a plan made from settings (planner.plan_mission) has settings to write.")
+
+    request = plan.mission_request
+    entries = settings.as_json()
+    document = {key: entry["value"] for key, entry in entries.items()}
+    document["sites"] = []
+    document["launch"] = _place_text(request.launch_site)
+    document["land"] = _place_text(request.land_site)
+    document["centre"] = _place_text(request.centre_site)
+
+    document["resolved"] = {
+        "engine_version": CONST.ENGINE_VERSION,
+        "given": [key for key, entry in entries.items() if entry["source"] == "given"],
+        "places": {key: settings.value(key) for key in ("launch", "land", "centre")},
+        "profiles": plan.profiles,
+    }
+    return document
+
+
+def write_resolved_settings(plan: CandidatePlan, out_dir: str = "EMPTY", stamp=None):
+    """
+    Write the plan's resolved settings as <name>_<stamp>.settings.json beside its other
+    files, and return the path. The keys keep the settings' own order, so the file reads
+    like the listing.
+    """
+
+    # The text is made before the file is opened, so a plan without settings, or a NaN,
+    # leaves no empty or half-written file behind.
+    text = json.dumps(resolved_settings(plan), indent=4, allow_nan=False) + "\n"
+    path = _output_path(plan.name, CONST.EXTENSION_SETTINGS, out_dir, stamp)
+
+    with open(path, "w", encoding="utf-8") as settings_file:
+        settings_file.write(text)
 
     return path

@@ -25,7 +25,7 @@ from constants import (
     V2_MISSION_INPUT_TIMEZONE,
     V2_DEFAULT_MISSION_LOCAL_MINUTE
 )
-from objects import CurrentSunState
+from objects import CurrentSunState, PlanRefused, Reason
 
 
 _PYSOLAR_LEAP_SECOND_WARNING = r"Leap seconds for year \d+ are not available"
@@ -97,41 +97,50 @@ def calc_zenith(solar_elevation_deg):
     return launch_point_solar_zenith_deg
 
 
-def resolve_mission_datetime(date_str: str | None = None, time_str: str | None = None):
+def _clock_change_refusal(problem, date_text, time_text, timezone_name):
+    return PlanRefused(Reason(
+        "invalid_input",
+        f"time {time_text} {problem} on {date_text} in {timezone_name}, because the clocks "
+        f"change for daylight saving. Give a time outside the change, or use --timezone UTC.",
+        setting="time",
+        detail={"given": time_text, "date": date_text, "timezone": timezone_name},
+    ))
+
+
+def resolve_mission_datetime(date_text: str, time_text: str, timezone_name: str):
     """
-    Convert a local Pacific date and time (DST-aware) into a tz-aware UTC instant, so the
-    engine is date/time aware for its weather, flight restrictions and sun data. Either
-    half falls back to its V2 default when omitted or unparseable.
+    The tz-aware UTC instant of a local takeoff time: `date_text` as YYYY-MM-DD and
+    `time_text` as HH:MM, both on the wall clock of `timezone_name`, an IANA zone. Since
+    F-1 (WP-3) nothing falls back to a default: settings.py supplies the defaults and
+    checks the text first, so text that still doesn't parse raises ValueError, and a zone
+    the tz database lacks raises zoneinfo.ZoneInfoNotFoundError (a KeyError): both are
+    engine bugs. A local time the clocks skip, or pass twice, at a daylight-saving change
+    names no single instant, so it is refused (invalid_input, setting time).
     """
 
-    try:
-        mission_date_component = datetime.date.fromisoformat(date_str)  # type: ignore[arg-type]
+    wall_clock = datetime.datetime.strptime(f"{date_text} {time_text}", "%Y-%m-%d %H:%M")
+    zone = ZoneInfo(timezone_name)
+    first = wall_clock.replace(tzinfo=zone, fold=0)
 
-    except (ValueError, TypeError):
-        mission_date_component = datetime.date(
-            V1_DEFAULT_MISSION_YEAR,
-            V1_DEFAULT_MISSION_MONTH,
-            V1_DEFAULT_MISSION_DAY_OF_MONTH,
-        )
+    # A time in the spring gap comes back from UTC as a different wall-clock time.
+    if first.astimezone(datetime.timezone.utc).astimezone(zone).replace(tzinfo=None) != wall_clock:
+        raise _clock_change_refusal("doesn't exist", date_text, time_text, timezone_name)
 
-    try:
-        mission_time_component = datetime.time.fromisoformat(time_str)  # type: ignore[arg-type]
+    # A time in the autumn repeat has two offsets, one for each pass of the clock.
+    if first.utcoffset() != wall_clock.replace(tzinfo=zone, fold=1).utcoffset():
+        raise _clock_change_refusal("happens twice", date_text, time_text, timezone_name)
 
-    except (ValueError, TypeError):
-        mission_time_component = datetime.time(
-            V2_DEFAULT_MISSION_LOCAL_HOUR,
-            V2_DEFAULT_MISSION_LOCAL_MINUTE,
-        )
-
-    local_datetime = datetime.datetime.combine(mission_date_component, mission_time_component, tzinfo=ZoneInfo(V2_MISSION_INPUT_TIMEZONE))
-
-    return local_datetime.astimezone(datetime.timezone.utc)
+    return first.astimezone(datetime.timezone.utc)
 
 
-# Module-level default instant, used when no CLI date/time is supplied: the V2
-# local-time defaults resolved to UTC. create_sun_state and planner fall back to
-# this so a plan can still be built with no --date/--time chosen.
-mission_datetime = resolve_mission_datetime()
+# The V2 local-time defaults as text, the form settings.py checks and passes.
+DEFAULT_DATE_TEXT = f"{V1_DEFAULT_MISSION_YEAR:04d}-{V1_DEFAULT_MISSION_MONTH:02d}-{V1_DEFAULT_MISSION_DAY_OF_MONTH:02d}"
+
+DEFAULT_TIME_TEXT = f"{V2_DEFAULT_MISSION_LOCAL_HOUR:02d}:{V2_DEFAULT_MISSION_LOCAL_MINUTE:02d}"
+
+# Module-level default instant: the V2 local-time defaults resolved to UTC. create_sun_state
+# and planner fall back to this so a plan can still be built with no date or time chosen.
+mission_datetime = resolve_mission_datetime(DEFAULT_DATE_TEXT, DEFAULT_TIME_TEXT, V2_MISSION_INPUT_TIMEZONE)
 
 
 def create_sun_state(

@@ -180,6 +180,7 @@ def test_get_weather_out_of_coverage_is_not_measured_wind(monkeypatch):
     grid = {"properties": {
         "skyCover":      {"uom": "wmoUnit:percent",        "values": [{"validTime": f"{stale_start}/PT6H", "value": 90}]},
         "windSpeed":     {"uom": "wmoUnit:km_h-1",         "values": [{"validTime": f"{stale_start}/PT6H", "value": 18}]},
+        "windGust":      {"uom": "wmoUnit:km_h-1",         "values": [{"validTime": f"{stale_start}/PT6H", "value": 36}]},
         "windDirection": {"uom": "wmoUnit:degree_(angle)", "values": [{"validTime": f"{stale_start}/PT6H", "value": 270}]},
     }}
     _patch_grid(monkeypatch, grid)
@@ -189,6 +190,7 @@ def test_get_weather_out_of_coverage_is_not_measured_wind(monkeypatch):
 
     assert wx.wind_is_measured is False             # <-- the whole point
     assert wx.is_stale("windSpeed") is True
+    assert wx.is_stale("windGust") is True
     assert wx.is_stale("windDirection") is True
     assert wx.wind_speed == CONST.DEFAULT_ZERO_WIND     # defaulted to calm...
     assert wx.wind_direction == CONST.DEFAULT_WIND_DIRECTION_deg
@@ -211,6 +213,40 @@ def test_get_weather_bad_unit_is_stale(monkeypatch):
     assert wx.is_stale("windSpeed") is True
     assert wx.is_stale("windDirection") is True
     assert wx.wind_is_measured is False
+    # and a field the grid leaves out entirely is stale too: this grid has no gust
+    assert wx.is_stale("windGust") is True
+
+
+def test_get_weather_gust_in_a_bad_unit_is_stale(monkeypatch):
+    # F-1 (WP-5): the gust follows the same rule as the sustained wind and its direction.
+    # A gust that can't be converted is defaulted and marked stale. The default is 0 m/s,
+    # so before the fix it passed silently as a calm gust; now the defaulted-fields pilot
+    # note names it and tells the RPIC to check it. A gust in km/h is real.
+    when = datetime.datetime.now(timezone.utc)
+    grid = _canned_grid(when)
+    grid["properties"]["windGust"]["uom"] = "wmoUnit:furlong_fortnight-1"
+    _patch_grid(monkeypatch, grid)
+
+    wx = W.get_weather(CONST.V1_LAUNCH_POINT_LAT, CONST.V1_LAUNCH_POINT_LONG, when)
+    assert wx is not None
+    assert wx.is_stale("windGust") is True
+    assert wx.wind_gusts == CONST.DEFAULT_WIND_GUST_ms
+    # The gust is not half of the wind vector, so the sustained wind is still measured.
+    assert wx.wind_is_measured is True
+    assert wx.is_stale("windSpeed") is False
+
+    # The gust's own value decides it, whether or not a sustained wind came with it.
+    del grid["properties"]["windSpeed"]
+    _patch_grid(monkeypatch, grid)
+    wx = W.get_weather(CONST.V1_LAUNCH_POINT_LAT, CONST.V1_LAUNCH_POINT_LONG, when)
+    assert wx is not None
+    assert wx.is_stale("windGust") is True
+
+    _patch_grid(monkeypatch, _canned_grid(when))
+    wx = W.get_weather(CONST.V1_LAUNCH_POINT_LAT, CONST.V1_LAUNCH_POINT_LONG, when)
+    assert wx is not None
+    assert wx.is_stale("windGust") is False
+    assert wx.wind_gusts == pytest.approx(10.0)
 
 
 def test_get_weather_out_of_horizon_makes_no_call(monkeypatch):

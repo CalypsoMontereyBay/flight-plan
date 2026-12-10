@@ -17,10 +17,11 @@ Top of the cake: depends on everything below. Two halves:
      the pilot notes the planner attaches to every plan.
 """
 
-import argparse
 import copy
 import json
 import math
+import re
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -184,32 +185,19 @@ def _plan_built_with(aircraft=None, mission_request=None):
 
 
 def _boat_plan():
-    # Launch and land on the same boat, ~2 km north of M1: the Tier 3 boat geometry.
-    pad_lat = CONST.M1_MOORING_LAT + 0.018
-    pad_long = CONST.M1_MOORING_LONG
-
-    launch = OBJ.Waypoint(
-        "WP000", pad_lat, pad_long,
-        CONST.V1_DEFAULT_AIRCRAFT_ALTITUDE_m, CONST.BLACKSWIFT_S3_CRUISE_SPEED_ms,
-        CONST.WAYPOINT_ACTION_LAUNCH, "launch", "Test-Boat-Launch",
-    )
-    land = OBJ.Waypoint(
-        "WP_END", pad_lat, pad_long,
-        CONST.V1_DEFAULT_LAND_ALTITUDE_m, CONST.BLACKSWIFT_S3_CRUISE_SPEED_ms,
-        CONST.WAYPOINT_ACTION_LAND, "land", "Test-Boat-Land",
-    )
+    # Launch and land on the same boat, ~2 km north of M1: the Tier 3 boat geometry. The deck
+    # sits at Terrace Point's 16 m, as the Tier 3 pads do, so only the place differs.
+    boat = OBJ.Site(None, CONST.M1_MOORING_LAT + 0.018, CONST.M1_MOORING_LONG, 16.0)
     boat_request = OBJ.MissionRequest(
         mission_name="boat launch",
-        launch_waypoint=launch,
-        land_waypoint=land,
-        m1_waypoint=P._M1_Waypoint,
+        launch_site=boat,
+        land_site=boat,
+        centre_site=P._BUILT_IN_SITES["m1"],
         altitude_m=CONST.V1_DEFAULT_AIRCRAFT_ALTITUDE_m,
         valid_time=P.DEFAULT_MISSION_DATETIME,
         design_wind_aloft_ms=CONST.DEFAULT_DESIGN_WIND_ALOFT_ms,
         require_m1_overflight=True,
-        grid_orientation_deg=None,
         notes="boat launch",
-        included_target_waypoints=[P._M1_Waypoint],
     )
     return _plan_built_with(mission_request=boat_request)
 
@@ -512,15 +500,6 @@ def test_summary_reports_the_design_wind_beside_the_forecast(capsys, monkeypatch
     assert "Forecast Wind: none" in capsys.readouterr().out
 
 
-def test_design_wind_flag_rejects_bad_values():
-    # A negative or non-numeric design wind is a typo. argparse reports it and exits rather
-    # than planning on it.
-    assert flight_plan_maker._design_wind_ms("9") == 9
-    for bad in ("-1", "calm"):
-        with pytest.raises(argparse.ArgumentTypeError):
-            flight_plan_maker._design_wind_ms(bad)
-
-
 """
 ============================================================================
 ==            Pilot notes and the phases in the summary (K-6)              ==
@@ -742,21 +721,31 @@ def test_neutral_items_are_read_only_and_distinct():
     assert OUT._plan_items(plan) == snapshot
 
 
-def test_home_follows_the_takeoff():
-    # Home is wherever THIS plan takes off. Asserted on a boat launch as well as the shore,
-    # because a hardcoded site passes on the shore plan alone.
+def test_home_is_the_launch_site():
+    # Home is wherever THIS plan launches, at its own height above sea level (F-1, WP-7):
+    # Terrace Point's 16 m from the shore, a 2 m deck from a boat. Asserted on a boat launch as
+    # well as the shore, because a hardcoded site passes on the shore plan alone. The takeoff
+    # item still sits on the pad until F-2 moves a VTOL's out.
+    deck = OBJ.Site(None, CONST.M1_MOORING_LAT + 0.018, CONST.M1_MOORING_LONG, 2.0)
+    boat = _plan_built_with(mission_request=OBJ.MissionRequest(
+        "boat launch", deck, deck, P._BUILT_IN_SITES["m1"], CONST.V1_DEFAULT_AIRCRAFT_ALTITUDE_m,
+        P.DEFAULT_MISSION_DATETIME, CONST.DEFAULT_DESIGN_WIND_ALOFT_ms,
+    ))
+
     homes = []
-    for plan in (_default_plan(), _boat_plan()):
+    for plan in (_default_plan(), boat):
         _, doc = _serialized(plan)
         home = doc["mission"]["plannedHomePosition"]
         takeoff = doc["mission"]["items"][0]
-        launch = plan.waypoints[0]
+        launch = plan.mission_request.launch_site
 
-        assert home[:2] == takeoff["params"][4:6] == [launch.latitude, launch.longitude]
+        assert home == [launch.latitude, launch.longitude, launch.elevation_m]
+        assert takeoff["params"][4:6] == home[:2]
         homes.append(home)
 
     shore_home, boat_home = homes
-    assert shore_home[:2] != boat_home[:2]
+    assert shore_home == [36.94840, -122.06538, 16]
+    assert boat_home[:2] != shore_home[:2] and boat_home[2] == 2.0
 
 
 def test_vtol_uses_the_vtol_commands():
@@ -821,9 +810,16 @@ def test_bad_input_fails_loudly():
     with pytest.raises(ValueError):
         OUT._qgc_params({"Keyword": "loiter"}, False)
 
-    items = OUT._plan_items(_default_plan())
-    with pytest.raises(ValueError):
-        OUT._qgc_home([item for item in items if item["Keyword"] != "takeoff"])
+    # A plan planner didn't build has no site waypoints to draw, and no settings to write.
+    plan = _default_plan()
+    bare = OBJ.CandidatePlan(
+        "bare", plan.mission_request, plan.aircraft, plan.sun_state, plan.weather,
+        plan.chosen_orientation, plan.sensor, plan.waypoints,
+    )
+    with pytest.raises(ValueError, match="site waypoints"):
+        OUT._site_waypoints(bare)
+    with pytest.raises(ValueError, match="settings"):
+        OUT.resolved_settings(plan)
 
 
 def test_written_file_is_the_serialized_document(tmp_path):
@@ -841,3 +837,160 @@ def test_written_file_is_the_serialized_document(tmp_path):
 
     assert on_disk == OUT._serialize_qgc(plan, OUT._plan_items(plan))
     assert text == json.dumps(on_disk, indent=4, sort_keys=True) + "\n"
+
+
+"""
+============================================================================
+==     A run's files: one stamp, and the resolved settings (F-1, WP-7)     ==
+============================================================================
+"""
+
+
+def _settings_plan(file_values=None):
+    # A plan made from settings, the way the entry point will make it.
+    import settings as S
+
+    values = {"aircraft": "blackswift_s3", **(file_values or {})}
+    return P.plan_mission(S.resolve(values, {setting.key: None for setting in S.SETTINGS}))
+
+
+def test_a_runs_files_share_one_stamp(tmp_path):
+    # Each writer takes the run's stamp, so a run's files never straddle a second, and the
+    # settings file sits beside the flight files under the same name.
+    plan = _settings_plan()
+    stamp = OUT.run_stamp()
+    paths = [
+        OUT.write_kml(plan, str(tmp_path), stamp),
+        OUT.write_png(plan, str(tmp_path), stamp),
+        OUT.write_qgc_plan(plan, str(tmp_path), stamp),
+        OUT.write_resolved_settings(plan, str(tmp_path), stamp),
+    ]
+    names = [Path(path).name for path in paths]
+    assert names == [f"{plan.name}_{stamp}.{extension}" for extension in ("kml", "png", "plan", "settings.json")]
+    assert all(Path(path).parent == tmp_path for path in paths)
+
+    # The stamp is to the second, as the files have always been named.
+    assert len(stamp) == len("20261209-120000") and stamp[8] == "-"
+    assert stamp.replace("-", "").isdigit()
+
+
+def test_the_settings_file_is_a_mission_file_that_remakes_the_plan(tmp_path):
+    # The resolved settings read back through settings.read_mission_file to the same
+    # settings, with the places as coordinates, and re-running them makes the same .plan.
+    import profiles
+    import settings as S
+
+    boats = tmp_path / "boats.json"
+    boats.write_text(json.dumps({"sites": [{"name": "rv_one", "lat": 36.768, "lon": -122.020, "elevation_m": 2}]}))
+    given = {"name": "Dawn pass", "sites": [str(boats)], "launch": "rv_one", "land": "terrace_point",
+             "design_wind_ms": 12, "date": "2026-02-15", "time": "08:30"}
+    plan = _settings_plan(given)
+    path = Path(OUT.write_resolved_settings(plan, str(tmp_path), OUT.run_stamp()))
+
+    text = path.read_text(encoding="utf-8")
+    assert text.endswith("\n")
+    file_values = S.read_mission_file(path)
+
+    # Every setting, in the listing's order, then the reserved block.
+    assert list(file_values) == [setting.key for setting in S.SETTINGS] + ["resolved"]
+
+    # The places are the coordinates the plan used, so no site file is needed any more.
+    assert file_values["sites"] == []
+    assert file_values["launch"] == "36.768,-122.02,2"
+    assert file_values["land"] == "36.9484,-122.06538,16"
+    assert file_values["centre"] == "36.75,-122.02,0"
+
+    # Everything else is the setting's own value.
+    settings = plan.settings
+    assert settings is not None
+    for key in ("name", "out_dir", "date", "time", "timezone", "aircraft", "design_wind_ms"):
+        assert file_values[key] == settings.value(key)
+
+    resolved = file_values["resolved"]
+    assert resolved["engine_version"] == CONST.ENGINE_VERSION
+    assert resolved["given"] == [setting.key for setting in S.SETTINGS if setting.key in given or setting.key == "aircraft"]
+    assert resolved["places"] == {"launch": "rv_one", "land": "terrace_point", "centre": "m1"}
+    # The aircraft by reference and hash: no profile numbers leave the machine.
+    assert resolved["profiles"] == {"aircraft": profiles.load_aircraft("blackswift_s3")[1]}
+    assert "cruise_speed_ms" not in text
+
+    # Re-running the file makes the same plan, with no note, though the site file is gone.
+    boats.unlink()
+    rerun = P.plan_mission(S.resolve(file_values, {setting.key: None for setting in S.SETTINGS}))
+    assert OUT._serialize_qgc(rerun, OUT._plan_items(rerun)) == OUT._serialize_qgc(plan, OUT._plan_items(plan))
+    assert rerun.pilot_notes == plan.pilot_notes
+    # and writes the same settings again, but for the given list: a re-run gives every key
+    assert {k: v for k, v in OUT.resolved_settings(rerun).items() if k != "resolved"} == {
+        k: v for k, v in file_values.items() if k != "resolved"
+    }
+
+
+def test_home_is_the_launch_not_the_land():
+    # A boat launch that lands ashore, on a deck that isn't a whole number of metres: home is
+    # the launch, at the deck's own height.
+    deck = OBJ.Site(None, CONST.M1_MOORING_LAT + 0.018, CONST.M1_MOORING_LONG, 2.5)
+    plan = _plan_built_with(mission_request=OBJ.MissionRequest(
+        "boat to shore", deck, P._BUILT_IN_SITES["terrace_point"], P._BUILT_IN_SITES["m1"],
+        CONST.V1_DEFAULT_AIRCRAFT_ALTITUDE_m, P.DEFAULT_MISSION_DATETIME, CONST.DEFAULT_DESIGN_WIND_ALOFT_ms,
+    ))
+    _, doc = _serialized(plan)
+    assert doc["mission"]["plannedHomePosition"] == [deck.latitude, deck.longitude, 2.5]
+
+
+def test_the_stamp_is_used_and_defaults_to_now(tmp_path):
+    # A fixed stamp, never now, so a writer that ignored it would be caught.
+    plan = _settings_plan()
+    stamp = "20000101-000000"
+    writers = (OUT.write_kml, OUT.write_png, OUT.write_qgc_plan, OUT.write_resolved_settings)
+    names = [Path(write(plan, str(tmp_path / "given"), stamp)).name for write in writers]
+    assert names == [f"{plan.name}_{stamp}.{ext}" for ext in ("kml", "png", "plan", "settings.json")]
+
+    # Without a stamp, each writer names its file by now, to the second; so does run_stamp.
+    before = datetime.now().replace(microsecond=0)
+    stamps = [OUT.run_stamp()]
+    for write in writers:
+        name = Path(write(plan, str(tmp_path / "now"))).name
+        match = re.fullmatch(rf"{re.escape(plan.name)}_(\d{{8}}-\d{{6}})\..+", name)
+        assert match, name
+        stamps.append(match[1])
+    after = datetime.now()
+    assert all(before <= datetime.strptime(stamp_text, "%Y%m%d-%H%M%S") <= after for stamp_text in stamps)
+
+
+def test_the_settings_file_text(tmp_path, monkeypatch):
+    # Four-space indent, the listing's order, a final newline, and this engine's version.
+    monkeypatch.setattr(CONST, "ENGINE_VERSION", "2.F-test")
+    plan = _settings_plan()
+    text = Path(OUT.write_resolved_settings(plan, str(tmp_path), "X")).read_text(encoding="utf-8")
+    on_disk = json.loads(text, parse_constant=_reject_non_json)
+    assert text == json.dumps(on_disk, indent=4) + "\n"
+    assert on_disk["resolved"]["engine_version"] == "2.F-test"
+
+
+def test_a_failed_write_leaves_no_file(tmp_path, monkeypatch):
+    # The text is made before the file is opened, so a plan without settings, or a NaN,
+    # leaves nothing behind.
+    with pytest.raises(ValueError, match="settings"):
+        OUT.write_resolved_settings(_default_plan(), str(tmp_path), "X")
+    monkeypatch.setattr(OUT, "resolved_settings", lambda plan: {"design_wind_ms": float("nan")})
+    with pytest.raises(ValueError):
+        OUT.write_resolved_settings(_settings_plan(), str(tmp_path), "Y")
+    monkeypatch.setattr(OUT, "_serialize_qgc", lambda plan, items: {"altitude": float("nan")})
+    with pytest.raises(ValueError):
+        OUT.write_qgc_plan(_default_plan(), str(tmp_path), "Z")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_rerun_writes_the_same_plan_file(tmp_path):
+    # Byte for byte, not just equal values: a site file's 2 and a re-read 2.0 compare equal
+    # in Python and write differently.
+    import settings as S
+
+    boats = tmp_path / "boats.json"
+    boats.write_text(json.dumps({"sites": [{"name": "rv_one", "lat": 36.768, "lon": -122.020, "elevation_m": 2}]}))
+    plan = _settings_plan({"sites": [str(boats)], "launch": "rv_one", "land": "terrace_point"})
+    settings_path = OUT.write_resolved_settings(plan, str(tmp_path / "first"), "X")
+    rerun = P.plan_mission(S.resolve(S.read_mission_file(settings_path), {s.key: None for s in S.SETTINGS}))
+    first = Path(OUT.write_qgc_plan(plan, str(tmp_path / "first"), "X")).read_bytes()
+    again = Path(OUT.write_qgc_plan(rerun, str(tmp_path / "again"), "X")).read_bytes()
+    assert again == first

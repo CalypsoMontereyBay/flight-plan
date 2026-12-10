@@ -141,29 +141,44 @@ packages (this avoids `ModuleNotFoundError`):
 ```bash
 cd /path/to/flight-plan
 source .venv/bin/activate          # macOS / Linux  (Windows: .venv\Scripts\Activate.ps1)
-python flight_plan_maker.py
+python flight_plan_maker.py --aircraft blackswift_s3
 ```
 
-That single command runs the whole engine and writes a timestamped `.kml`, `.png` and
-QGroundControl `.plan`, then prints a summary, e.g.:
+The aircraft is required (Step F-1); until F-2 adds aircraft profile files the only
+built-in is `blackswift_s3`. That single command runs the whole engine and writes a
+timestamped `.kml`, `.png`, QGroundControl `.plan` and `.settings.json`, all under one
+stamp, then prints a summary, e.g.:
 
 ```
+Settings (* = default):
+  name            "V2 Plan" *
+  out_dir         "./CALYPSO_OUTPUT" *
+  date            "2026-01-01" *
+  time            "10:00" *
+  timezone        "America/Los_Angeles" *
+  aircraft        "blackswift_s3"
+  sites           [] *
+  launch          "terrace_point" *
+  land            "terrace_point" *
+  centre          "m1" *
+  design_wind_ms  9.0 *
 Mission : V2 Plan
-When    : 2026-01-01 10:00 local  (2026-01-01 18:00 UTC)
+When    : 2026-01-01 10:00 America/Los_Angeles  (2026-01-01 18:00 UTC)
 Lines   : 9  |  Glint Score: 0.0
 Total Flight Duration: 74.3 min
-Transit Flight: 40.79 min, 45218.87 meters
+Transit Flight: 40.79 min, 45218.88 meters
 Grid Flight: 33.53 min, 42241.59 meters
 Phases: climb 2.90 min | descent overrun 0.00 min | hand-offs 2.00 min (all inside Transit Flight's time)
 Margin: 15.7 min
-Departure Bearing: 176.33 deg | Approach Bearing: 343.28 deg
-Climb Orbit: 500 m radius around 36.94300, -122.06495, from its 10 m transition above home to 609.6 m
+Departure Bearing: 176.08 deg | Approach Bearing: 343.28 deg
+Climb Orbit: 500 m radius around 36.94301, -122.06492, from its 10 m transition above home to 609.6 m
 Design Wind: 9.0 m/s at flight altitude (planning input) | Collection Inset: 601.92 m
 Line 1 Lead-in: 110.26 m, for a 118.96 deg turn in from the transit
 Forecast Wind: none for this date and time (reported only, never applied)
-KML -> ./CALYPSO_OUTPUT/V2 Plan_20261103-170259.kml
-PNG -> ./CALYPSO_OUTPUT/V2 Plan_20261103-170259.png
-PLAN -> ./CALYPSO_OUTPUT/V2 Plan_20261103-170259.plan
+KML -> ./CALYPSO_OUTPUT/V2 Plan_20261209-193634.kml
+PNG -> ./CALYPSO_OUTPUT/V2 Plan_20261209-193634.png
+PLAN -> ./CALYPSO_OUTPUT/V2 Plan_20261209-193634.plan
+SETTINGS -> ./CALYPSO_OUTPUT/V2 Plan_20261209-193634.settings.json
 RPIC NOTE: No live NWS forecast was available for this date and time: it is in the past, more than 7 days out, or NWS could not be reached. The plan holds clear-sky, calm defaults, and the wind has not been checked against the aircraft's wind rating. Re-run the plan within 7 days of the flight.
 RPIC NOTE: The aircraft orbits at the climb point after takeoff, and again after the last waypoint, until you move it on. The plan budgets 1 min for each hand-off.
 RPIC NOTE: Disregard the last photograph of each science line. The camera fires one final frame where triggering stops, at the end of the line as the aircraft heads into the turn, and that frame's glint and attitude have not been verified.
@@ -182,6 +197,9 @@ RPIC NOTE: Disregard the last photograph of each science line. The camera fires 
 >   names them. Visibility is the usual one, because NWS forecasts it only 8 to 30 hours
 >   ahead. A wind that was filled with a default is never compared with the rating, and
 >   the note says it went unchecked.
+> - **A turn onto the first line wider than 120°.** The straight before line 1 is sized
+>   for 120° at most, so the first photographs of that line may be taken banked.
+> - **A re-run on a different engine version** (see `--mission` below).
 > - **The operator hand-offs:** the aircraft orbits after its climb and after the last
 >   waypoint until you move it on.
 > - **The last photograph of each science line,** on every run, until that frame is
@@ -189,11 +207,12 @@ RPIC NOTE: Disregard the last photograph of each science line. The camera fires 
 >   because that is how QGroundControl writes a camera-stop item. Nobody has yet checked
 >   its sun glint or the aircraft's attitude as it leaves the line, so treat it as unusable.
 >
-> The `When` line shows the mission time you selected in **Monterey local** and the
+> The `Settings` block shows every setting the plan was made with; a `*` marks a default.
+> The `When` line shows the takeoff time in the `timezone` setting's zone, named, and the
 > **UTC** instant the engine actually computed the sun position with.
 >
 > The `Design Wind` line is the wind at flight altitude that the plan is sized for, which
-> you set with `--design-wind`. After every turn the aircraft needs a straight stretch to
+> you set with `--design-wind-ms`. After every turn the aircraft needs a straight stretch to
 > level out before the camera starts, and that stretch grows with the wind: 601.92 m at the
 > default 9 m/s. `Line 1 Lead-in` is the extra straight before the first line, because the
 > turn in from the transit is sharper than the turns between lines. `Forecast Wind` is the
@@ -204,36 +223,68 @@ RPIC NOTE: Disregard the last photograph of each science line. The camera fires 
 > ✅ **`Total Flight Duration` and `Margin` cover the whole flight**: transit since
 > 2026-09-17, and climb, descent and the operator hand-offs since 2026-10-27. They used to
 > measure the grid alone, which made a 106-minute flight look like it had 11 minutes to
-> spare on a 90-minute battery. The engine now reserves the round trip to the mooring, the
-> 2.9 min climb orbit and two 1 min operator hand-offs *before* deciding how many flight
+> spare on a 90-minute battery. The engine now reserves the round trip to the grid centre,
+> the 2.9 min climb orbit and two 1 min operator hand-offs *before* deciding how many flight
 > lines fit. The descent is flown along the approach, so it costs extra time only when the
 > approach is too short to hold it. The `Phases` line shows each of them, and
 > `Transit Flight`'s time includes them. `Climb Orbit` is where the aircraft climbs, on the
 > departure bearing and clear of the pad. The rates are provisional (see the warning box
 > below).
 
-### Options
+### Settings
 
-| Flag | Default | Meaning |
+Every setting is a flag on the command line and a key in a mission file, with the same
+name: the flag is `--` plus the key with `_` turned to `-`. `python flight_plan_maker.py
+--list-settings` lists them all with their units, defaults and ranges.
+
+| Setting (key / flag) | Default | Meaning |
 |---|---|---|
-| `--name` | `V2 Plan` | Mission name; used in the output filenames and titles. |
-| `--out-dir` | `OUTPUT_DIRECTORY` in `constants.py` (`./CALYPSO_OUTPUT`) | Directory to write the `.kml` / `.png` into (created if missing). |
-| `--date` | `2026-01-01` (V2 defaults in `constants.py`) | Mission date `YYYY-MM-DD`, interpreted as **Monterey local time**. |
-| `--time` | `10:00` local | Mission start `HH:MM`, Monterey local; converted to UTC (DST-aware) to drive the sun position and glint scoring. |
-| `--design-wind` | `9` (`DEFAULT_DESIGN_WIND_ALOFT_ms` in `constants.py`) | The wind the plan is sized for, in m/s **at flight altitude**, not the 10 m forecast. A higher value gives longer, safer straights after each turn and may fit fewer lines. Must be 0 or more. |
+| `name` / `--name` | `V2 Plan` | The plan's name, which starts every output file's name. |
+| `out_dir` / `--out-dir` | `./CALYPSO_OUTPUT` | Where the files are written (created if missing). A relative path is taken from the working directory. |
+| `date` / `--date` | `2026-01-01` | The local date of takeoff, exactly `YYYY-MM-DD`. |
+| `time` / `--time` | `10:00` | The local time of takeoff, exactly `HH:MM` on a 24 h clock, with no offset. |
+| `timezone` / `--timezone` | `America/Los_Angeles` | The IANA zone `date` and `time` are given in. A time that a daylight-saving change skips or repeats is refused; use `UTC` then. |
+| `aircraft` / `--aircraft` | required | A built-in aircraft (`blackswift_s3`); profile files arrive in F-2. |
+| `sites` / `--sites` | none | Your own site files, `{"sites": [{"name", "label", "lat", "lon", "elevation_m"}]}`, whose names can then be used as places. |
+| `launch` / `--launch` | `terrace_point` | Where the aircraft takes off: a site name, or `lat,lon,elevation_m`. Write a place that starts with a minus sign as `--launch=-33.86,151.21,0`. |
+| `land` / `--land` | the launch | Where it lands: a site name, or `lat,lon,elevation_m`. |
+| `centre` / `--centre` | `m1` | The centre of the grid: a site name, or `lat,lon,elevation_m`. |
+| `design_wind_ms` / `--design-wind-ms` | `9` | The wind the plan is sized for, in m/s **at flight altitude**, not the 10 m forecast. A higher value gives longer, safer straights after each turn and may fit fewer lines. Must be 0 or more. (`--design-wind` is retired.) |
 
-Each flag is independent; omit either `--date` or `--time` and it falls back to its
-default. Unparseable values also fall back to the defaults rather than erroring.
+Three flags exist only on the command line:
+
+- `--mission FILE` reads a mission file, a JSON object of settings. A flag overrides the
+  file, which overrides the defaults. The summary marks values as default or given, never
+  as file or flag, so the same settings either way write the same files.
+- `--json` prints one JSON object instead of the summary, for scripts and AI agents:
+  `status` (`written`, `refused` or `error`), every setting with its source, the plan's
+  figures, the files and the pilot notes, or the refusal's reasons.
+- `--list-settings` lists every setting, then exits.
+
+**Refusals.** A plan the aircraft can't fly is never written. Bad input, a grid no battery
+could fit, or geometry the aircraft can't fly (a pad so close to the grid that the climb
+orbit would hold the first turn) is refused with every reason the engine found. The exit
+code is 0 when the plan is written, 1 when it is refused (nothing is written), and 2 on an
+engine error (a run writes all four files or none, so an error part-way through writing
+removes what it wrote).
+
+**Re-running a plan.** Every run writes `<name>_<stamp>.settings.json`, itself a mission
+file: the places as coordinates, the aircraft by name with a fingerprint of its profile, and
+the engine version. `--mission` with that file makes the same plan again. If the
+aircraft's profile has changed since, it is refused; a different engine version adds a
+pilot note.
 
 ```bash
-python flight_plan_maker.py --name my_mission --out-dir ./outputs
-python flight_plan_maker.py --date 2026-07-15 --time 14:30    # afternoon sun, Monterey local
-python flight_plan_maker.py --design-wind 12                  # plan for 12 m/s at altitude
+python flight_plan_maker.py --aircraft blackswift_s3 --name my_mission --out-dir ./outputs
+python flight_plan_maker.py --aircraft blackswift_s3 --date 2026-07-15 --time 14:30    # afternoon sun
+python flight_plan_maker.py --aircraft blackswift_s3 --design-wind-ms 12               # 12 m/s at altitude
+python flight_plan_maker.py --aircraft blackswift_s3 --launch 36.768,-122.02,2 --land terrace_point   # a boat launch, landing ashore
+python flight_plan_maker.py --mission my_mission.json --json                            # a mission file, JSON out
+python flight_plan_maker.py --list-settings                                             # every setting
 ```
 
-> **Output directory:** the default `OUTPUT_DIRECTORY` in `src/constants.py` is
-> `./CALYPSO_OUTPUT` (repo-relative), created on first run. Pass `--out-dir` to
-> write elsewhere.
+> **Output directory:** the default `out_dir` is `./CALYPSO_OUTPUT`, taken from the working
+> directory and created on first run. Pass `--out-dir` to write elsewhere.
 
 When finished, leave the environment with:
 
@@ -256,26 +307,31 @@ flight-plan/
 ├── README.md
 ├── src/
 │   ├── constants.py         # engine constants (aircraft, M1, sensor, date/time defaults, weather)
-│   ├── objects.py           # Aircraft, Sensor, Weather, CurrentSunState, Waypoint,
-│   │                        #   MissionRequest, CandidatePlan
+│   ├── objects.py           # Aircraft, Vehicle, Sensor, Weather, CurrentSunState, Waypoint,
+│   │                        #   MissionRequest, CandidatePlan, Site, Reason, PlanRefused
+│   ├── settings.py          # every setting defined once: flags, mission files, checks
+│   ├── profiles.py          # sites and aircraft: the built-ins and your own files
 │   ├── sun.py               # local->UTC datetime resolver + pysolar CurrentSunState (azimuth/elev)
 │   ├── aircraft_math.py     # endurance -> distance budget, duration, battery margin
 │   ├── geo.py               # geodesic math + M1-centered lawnmower grid geometry
 │   ├── weather.py           # leaf: live NWS weather -> Weather object (or None -> stub)
 │   ├── planner.py           # the hub: assembles objects, scores glint, builds the plan
-│   ├── outputs.py           # KML, PNG and QGC .plan writers
+│   ├── outputs.py           # KML, PNG, QGC .plan and resolved-settings writers
 │   └── validator.py         # docstring only, NO CODE — its docstring describes the
 │                            #   CANCELLED RTH gate; read it as history (see CLAUDE.md, Step E)
-└── tests/                   # tiered pytest harness (test_0_* … test_6_*, seven tiers)
+├── profiles/sites.json      # the built-in sites: Terrace Point and M1
+└── tests/                   # tiered pytest harness (test_0_* … test_7_*, ten files)
 ```
 
 ---
 
 ## Running the tests
 
-The suite is a **tiered gate** (seven tiers, 120 tests): primitives (`test_0`), date/time +
-sun (`test_1`), derived math incl. the wind triangle (`test_2`), the weather leaf (`test_3`),
-then grid / classification / rendering indicators (`test_4`–`test_6`). `pytest.ini` sets `-x` (fail-fast), so a run stops at
+The suite is a **tiered gate** (ten files, 189 tests): primitives and the refusal contract
+(`test_0`); date/time + sun, the settings, and the sites and aircraft profiles
+(`test_1_*`); derived math incl. the wind triangle (`test_2`); the weather leaf (`test_3`);
+grid, classification and rendering indicators (`test_4`–`test_6`); and the entry point
+(`test_7`). `pytest.ini` sets `-x` (fail-fast), so a run stops at
 the first broken tier — fix the lowest red tier, re-run, climb.
 
 ```bash
@@ -310,19 +366,30 @@ above the aircraft's rating and for weather that isn't a forecast. The engine do
 write the S3's three XML files: that writer was left unbuilt on purpose, because the
 default aircraft may change.
 
-**Remaining work, in execution order:** **F** — mission configurability; **G** —
-aircraft configurability; **C-2** — wind/boresight reporting (half built, re-scoped from a
-safety gate to report-only); **D** — sun/cloud-quality ranking; **E** — legality gating.
+**Step F-1, the settings and the places, is built (2026-12-09).** Every setting is a flag
+and a mission-file key; the launch, land and centre are settable (a built-in site, a site
+from your own file, or coordinates); a plan the aircraft can't fly is refused with its
+reasons; `--json` serves scripts and agents; and every run writes its resolved settings,
+which re-make the plan.
+
+**Remaining work, in execution order:** the rest of **F** (aircraft profiles and
+PX4-correct plans, the remaining settings, the grid model, the sun at mid-grid, and the
+legality checks), which took in **G** (aircraft configurability) and **E**'s legality
+checks; then **C-2**, wind/boresight reporting (half built, re-scoped from a safety gate to
+report-only); and **D**, sun/cloud-quality ranking. New organizational requirements
+(permission-only airspace on every figure, a 0.25 nmi standoff from land, and a geofence)
+are recorded and not yet designed.
 
 > ### ⚠️ A generated plan is a planning sketch, not a flyable mission
 >
 > This box lists the reasons that still stand. What has been fixed is kept below as history.
 >
-> **1. Nothing validates anything.** `src/validator.py` holds a docstring and no code. Note
-> that its docstring describes the **cancelled** return-to-home gate: per the 2026-09-08
-> constraints the engine no longer gates on wind at all. Whether **battery/endurance**
-> feasibility remains a gate is an open decision — though the everyday case is now handled
-> by sizing rather than gating (see below).
+> **1. No legality is checked yet.** Since Step F-1 (2026-12-09) a plan the aircraft can't
+> fly is refused with its reasons: bad input, no grid that fits the battery, or geometry the
+> aircraft can't fly. Legality (altitude ceiling, airspace, the sanctuary's zones,
+> daylight, line of sight) is Step F-6 and isn't built, so a plan can still be illegal.
+> `src/validator.py` holds a docstring and no code, and that docstring describes the
+> **cancelled** return-to-home gate: the engine never gates on wind.
 >
 > **2. No output has ever been flown.**
 >
@@ -335,7 +402,7 @@ safety gate to report-only); **D** — sun/cloud-quality ranking; **E** — lega
 > S3. The S2 simulation that was to check the finished geometry was cancelled, and
 > BlackSwift has declined to share an S3 model or its numbers, so no S3 check is planned.
 > And on a day windier than the design wind, the first photograph of some lines may be
-> taken while the aircraft is still banked, so set `--design-wind` for the day.
+> taken while the aircraft is still banked, so set `--design-wind-ms` for the day.
 >
 > **4. Climb, descent and hand-offs use provisional rates** (2026-10-27). They are now
 > budgeted, but the climb and descent rates are the retired S2's, and BlackSwift can't share
@@ -386,10 +453,11 @@ Still assumed (V2 work in progress):
 - **Where you launch from is the biggest lever on how much science you get.** From Terrace
   Point the round trip to the mooring consumes **47% of the usable battery** before a single
   science line is flown. Launching from a stationary boat 2 km off M1 takes the same
-  aircraft from 9 flight lines to 11. Making the launch point user-settable (step **F**) is
-  therefore an efficiency feature, not just a convenience one.
+  aircraft from 9 flight lines to 13. Since Step F-1 the launch, land and centre are
+  settings (`--launch`, `--land`, `--centre`), an efficiency feature, not just a
+  convenience one.
 - **A design wind of 9 m/s at flight altitude**, unless you set another with
-  `--design-wind`. It sizes the straight after every turn. The engine never takes it from
+  `--design-wind-ms`. It sizes the straight after every turn. The engine never takes it from
   the forecast: the forecast is for 10 m, and choosing the day's value is the pilot's call.
 - **Sun glint** is the only ranking metric (science legs held 90° off the sun at a 15°
   tolerance). Cloud cover is fetched but not yet folded into ranking (step **D**).

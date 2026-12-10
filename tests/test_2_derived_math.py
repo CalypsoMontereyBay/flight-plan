@@ -364,9 +364,9 @@ def test_mission_request_climb_waypoint_is_optional():
         return OBJ.Waypoint(waypoint_id, 36.9, -122.0, 609.6, 21, action, action, waypoint_id)
 
     def request(**climb):
+        site = OBJ.Site("pad", 36.9, -122.0, 16)
         return OBJ.MissionRequest(
-            "climb probe", waypoint("WP000", "launch"), waypoint("WP_END", "land"),
-            waypoint("M1", "m1_overflight"), 609.6,
+            "climb probe", site, site, OBJ.Site("m1", 36.75, -122.02, 0), 609.6,
             datetime(2026, 10, 27, 17, tzinfo=timezone.utc), 9, **climb,
         )
 

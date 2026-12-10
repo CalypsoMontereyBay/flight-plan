@@ -125,16 +125,21 @@ def test_transit_bearings_measure_the_final_route():
     # Expressed as "whatever the plan reports must equal the bearing between the last two
     # waypoints it is handing downstream", so it stays true when N, the orientation or
     # the launch point change -- none of which this tier hardcodes.
+    #
+    # Since K-4 the aircraft departs for the climb point, and since F-1 (WP-4) the climb point
+    # is placed toward line 1's first turn before Strat 1 moves it, so the departure is read
+    # off the pad and the climb point, not the moved waypoint.
     plan = _plan()
     wps = plan.waypoints
+    climb = plan.climb_waypoint
+    assert climb is not None
 
     pad_out = Point(wps[0].longitude, wps[0].latitude)
-    first_grid = Point(wps[1].longitude, wps[1].latitude)
     last_grid = Point(wps[-2].longitude, wps[-2].latitude)
     pad_in = Point(wps[-1].longitude, wps[-1].latitude)
 
     assert plan.departure_bearing_deg == pytest.approx(
-        G.bearing_between(pad_out, first_grid), abs=1e-6
+        G.bearing_between(pad_out, climb), abs=1e-6
     )
     assert plan.approach_bearing_deg == pytest.approx(
         G.bearing_between(last_grid, pad_in), abs=1e-6
@@ -199,18 +204,20 @@ def test_camera_starts_an_inset_past_every_turn():
 
 def test_line_one_entry_meets_the_turn_rule():
     # Strat 1. The pushback is aircraft_math's formula at the arrival angle the plan records,
-    # and that angle is the turn the route actually flies onto line 1. Moving the waypoint
-    # back widens the turn slightly and never narrows it: well under a degree from the shore.
+    # and that angle is the turn the route actually flies onto line 1, from the climb point.
+    # Moving the waypoint back widens the turn slightly and never narrows it: well under a
+    # degree from the shore.
     plan = _plan()
     angle = plan.entry_arrival_angle_deg
-    assert angle is not None and plan.entry_pushback_m is not None
+    climb = plan.climb_waypoint
+    assert angle is not None and plan.entry_pushback_m is not None and climb is not None
     assert plan.entry_pushback_m == pytest.approx(
         A.entry_pushback_m(plan.aircraft, plan.mission_request.design_wind_aloft_ms, angle)
     )
 
     wps = plan.waypoints
     flown = P._angular_distance(
-        G.bearing_between(_point(wps[0]), _point(wps[1])),
+        G.bearing_between(climb, _point(wps[1])),
         G.bearing_between(_point(wps[1]), _point(wps[2])),
     )
     assert 0 <= flown - angle < 1

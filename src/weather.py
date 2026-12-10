@@ -267,6 +267,8 @@ def get_weather(latitude, longitude, when):
         # back the raw value and leaves conversion to the caller.
         if wind_raw is not None and wind_ms is None:
             stale.add("windSpeed")
+        if gust_raw is not None and gust_ms is None:
+            stale.add("windGust")
         if dir_raw is not None and wind_dir is None:
             stale.add("windDirection")
 

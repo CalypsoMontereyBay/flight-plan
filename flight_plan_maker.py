@@ -5,11 +5,19 @@ The file follows the engine design paradigm of "dumb unidirectionality", meaning
 as knowledgeable of the files in src/ as it needs to be. It also only serves one role, ask the planner for a plan, then
 hand-off to outputs.py. This is the user-friendly entry point that allows for the manual production of output
 from the engine.
+
+Since Step F-1 (WP-8) every setting comes from settings.py, as a flag or from a mission file
+(--mission), and the run ends in one of three exit codes: 0 when the plan's files are
+written, 1 when the plan is refused and nothing is written, and 2 on an engine error. With
+--json, standard output carries one JSON object and nothing else, for agents.
 """
 
 import argparse
+import difflib
+import json
 import os
 import sys
+import traceback
 from zoneinfo import ZoneInfo
 
 # src/ must be on the path BEFORE the engine modules below are imported.
@@ -18,45 +26,59 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "src"))
 import constants as CONST
 import outputs
 import planner
-from sun import resolve_mission_datetime
+import settings
+from objects import PlanRefused, Reason
 
 
-def _design_wind_ms(text):
+"""
+THE COMMAND LINE
+"""
+
+
+class _RefusingParser(argparse.ArgumentParser):
     """
-    argparse type for --design-wind: a wind speed in m/s that cannot be negative.
-    """
-
-    try:
-        wind_ms = float(text)
-    except ValueError:
-        raise argparse.ArgumentTypeError(f"the design wind must be a number in m/s, not {text!r}")
-
-    if wind_ms < 0:
-        raise argparse.ArgumentTypeError("the design wind cannot be negative")
-
-    return wind_ms
-
-
-def _parse_args():
-    """
-    Optional overrides for on-command generation: plan name, output directory, the
-    mission's local date and time, and the design wind.
+    An argparse parser that refuses a bad command line instead of exiting. argparse's own
+    exit code for a bad flag is 2, which here means an engine error, so a bad flag is a
+    refusal like any other bad input (exit 1, with its reason).
     """
 
-    parser = argparse.ArgumentParser(description="Generate a Calypso V2 flight plan.")
+    def error(self, message):
+        # Only an unrecognized flag gets a suggestion; "--name: expected one argument" names a known one.
+        unknown = []
+        if message.startswith("unrecognized arguments"):
+            unknown = [word.split("=")[0] for word in message.split() if word.startswith("--")]
+        known = [flag for action in self._actions for flag in action.option_strings]
+        suggestions = {word: difflib.get_close_matches(word, known, n=1) for word in unknown}
+        hints = [f"did you mean {close[0]}?" for close in suggestions.values() if close]
+        text = message[0].upper() + message[1:].rstrip(".")
+        raise PlanRefused(Reason(
+            "invalid_input",
+            f"{text}." + (f" {' '.join(hints)}" if hints else ""),
+            detail={"argparse": message, "suggestions": {word: (close[0] if close else None) for word, close in suggestions.items()}},
+        ))
 
-    parser.add_argument("--name", default="V2 Plan")
-    parser.add_argument("--out-dir", default=CONST.OUTPUT_DIRECTORY)
-    parser.add_argument("--date", default=None)
-    parser.add_argument("--time", default=None)
-    parser.add_argument(
-        "--design-wind",
-        type=_design_wind_ms,
-        default=CONST.DEFAULT_DESIGN_WIND_ALOFT_ms,
-        help="wind the plan is sized for, in m/s at flight altitude (not the 10 m forecast)",
-    )
 
-    return parser.parse_args()
+def _build_parser():
+    """
+    One flag per setting (settings.add_flags), plus the three that only the command line
+    takes. allow_abbrev is off: argparse would otherwise accept the retired --design-wind as
+    short for --design-wind-ms.
+    """
+
+    parser = _RefusingParser(description="Generate a Calypso V2 flight plan.", allow_abbrev=False)
+    parser.add_argument("--mission", default=None, metavar="FILE",
+                        help="A mission file: a JSON object of settings. A flag overrides the file.")
+    parser.add_argument("--json", action="store_true",
+                        help="Print the result, or the refusal's reasons, as one JSON object.")
+    parser.add_argument("--list-settings", action="store_true",
+                        help="List every setting with its flag, unit, default and range, then exit.")
+    settings.add_flags(parser)
+    return parser
+
+
+"""
+THE HUMAN SUMMARY
+"""
 
 
 def _forecast_wind_text(weather):
@@ -92,22 +114,37 @@ def _climb_orbit_text(plan):
     )
 
 
-def _print_summary(plan, kml_path, png_path, json_path, mission_datetime):
+def _timezone_name(plan):
+    # The zone the takeoff time was given in: the plan's own setting, or the V2 default.
+    if plan.settings is None:
+        return CONST.V2_MISSION_INPUT_TIMEZONE
+    return plan.settings.value("timezone")
+
+
+def _print_summary(plan, kml_path, png_path, json_path, mission_datetime, settings_path=None):
     """
     User-friendly terminal recap of what was produced, without force-opening files.
     Extended in V2 to echo the selected mission datetime (local + UTC), and since the
     camera rollout fix to show the design wind, the geometry it produced, and the
     forecast wind beside them. The forecast is reported only: it never shapes the plan.
     Since K-6 it also shows the climb orbit and the takeoff and landing phases, and ends
-    with every pilot note the planner attached to the plan.
+    with every pilot note the planner attached to the plan. Since F-1 (WP-8) it opens with
+    the settings, marking each default, and names the time zone.
     """
 
-    # mission_datetime is a UTC-aware datetime; show both the Monterey-local wall
-    # clock the user thinks in and the UTC instant the engine actually computed with.
-    local_dt = mission_datetime.astimezone(ZoneInfo(CONST.V2_MISSION_INPUT_TIMEZONE))
+    # mission_datetime is a UTC-aware datetime; show the wall clock in the zone the time was
+    # given in, named, and the UTC instant the engine actually computed with.
+    zone_name = _timezone_name(plan)
+    local_dt = mission_datetime.astimezone(ZoneInfo(zone_name))
+
+    if plan.settings is not None:
+        print("Settings (* = default):")
+        for key, entry in plan.settings.as_json().items():
+            marker = " *" if entry["source"] == "default" else ""
+            print(f"  {key:<15} {json.dumps(entry['value'])}{marker}")
 
     print(f"Mission : {plan.name}")
-    print(f"When    : {local_dt:%Y-%m-%d %H:%M} local  ({mission_datetime:%Y-%m-%d %H:%M} UTC)")
+    print(f"When    : {local_dt:%Y-%m-%d %H:%M} {zone_name}  ({mission_datetime:%Y-%m-%d %H:%M} UTC)")
     print(f"Lines   : {plan.total_lines}  |  Glint Score: {plan.score}")
     print(f"Total Flight Duration: {round(plan.duration, 1)} min")
     print(f"Transit Flight: {round(plan.transit_duration_min, 2)} min, {round(plan.transit_distance_m, 2)} meters")
@@ -126,28 +163,185 @@ def _print_summary(plan, kml_path, png_path, json_path, mission_datetime):
     print(f"KML -> {kml_path}")
     print(f"PNG -> {png_path}")
     print(f"PLAN -> {json_path}")
+    if settings_path is not None:
+        print(f"SETTINGS -> {settings_path}")
     for note in plan.pilot_notes:
         print(f"RPIC NOTE: {note}")
 
 
-def main():
+def _print_listing():
+    """
+    Every setting, for a person: its flag, unit, default and range, and what it does.
+    """
 
-    args = _parse_args()
+    for entry in settings.describe():
+        if entry["required"]:
+            default = "required"
+        elif entry["follows"] is not None:
+            default = f"the {entry['follows']}"
+        else:
+            default = json.dumps(entry["default"])
+        bounds = ""
+        if entry["minimum"] is not None and entry["maximum"] is not None:
+            bounds = f", range {entry['minimum']} to {entry['maximum']}"
+        elif entry["minimum"] is not None:
+            bounds = f", range {entry['minimum']} and up"
+        elif entry["maximum"] is not None:
+            bounds = f", range up to {entry['maximum']}"
+        print(f"{entry['flag']}  ({entry['key']}; {entry['unit']}; default {default}{bounds})")
+        print(f"    {entry['help']}")
 
-    mission_datetime = resolve_mission_datetime(args.date, args.time)
 
-    plan = planner.plan_default_mission(
-        args.name, mission_datetime=mission_datetime, design_wind_aloft_ms=args.design_wind
-    )
+"""
+THE JSON RESULT
+"""
 
-    kml_path = outputs.write_kml(plan, args.out_dir)
 
-    png_path = outputs.write_png(plan, args.out_dir)
+def _reason_json(reason):
+    return {"rule": reason.rule, "setting": reason.setting, "message": reason.message, "detail": reason.detail}
 
-    json_path = outputs.write_qgc_plan(plan, args.out_dir)
 
-    _print_summary(plan, kml_path, png_path, json_path, mission_datetime)
+def _plan_json(plan):
+    """
+    Every figure the summary prints, as numbers an agent can read.
+    """
+
+    mission_datetime = plan.mission_request.valid_time
+    zone_name = _timezone_name(plan)
+    weather = plan.weather
+    climb_wp = plan.climb_waypoint
+    forecast = None
+    if weather.wind_is_measured:
+        forecast = {
+            "wind_speed_ms": weather.wind_speed, "wind_direction_deg": weather.wind_direction,
+            "height_m": CONST.NWS_WIND_HEIGHT_m, "source": weather.source,
+        }
+
+    return {
+        "name": plan.name,
+        "when": {
+            "local": mission_datetime.astimezone(ZoneInfo(zone_name)).strftime("%Y-%m-%d %H:%M"),
+            "timezone": zone_name,
+            "utc": mission_datetime.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        },
+        "lines": plan.total_lines,
+        "glint_score_deg": plan.score,
+        "duration_min": plan.duration,
+        "margin_min": plan.margin,
+        "transit": {"duration_min": plan.transit_duration_min, "distance_m": plan.transit_distance_m},
+        "grid": {"duration_min": plan.grid_duration_min, "distance_m": plan.total_grid_distance_m},
+        "phases": {
+            "climb_min": plan.climb_duration_min, "descent_overrun_min": plan.descent_overrun_min,
+            "handoffs_min": plan.handoff_reserve_min,
+        },
+        "departure_bearing_deg": plan.departure_bearing_deg,
+        "approach_bearing_deg": plan.approach_bearing_deg,
+        "climb_orbit": {
+            "radius_m": plan.climb_orbit_radius_m, "latitude": climb_wp.latitude,
+            "longitude": climb_wp.longitude, "transition_height_agl_m": plan.transition_height_agl_m,
+            "to_altitude_m": plan.mission_request.altitude,
+        },
+        "design_wind_ms": plan.mission_request.design_wind_aloft_ms,
+        "collection_inset_m": plan.collection_inset_m,
+        "line_one_lead_in": {"pushback_m": plan.entry_pushback_m, "arrival_angle_deg": plan.entry_arrival_angle_deg},
+        "forecast_wind": forecast,
+    }
+
+
+def _emit_json(document):
+    # One object on standard output, and nothing else. JSON has no NaN, so one is refused.
+    print(json.dumps(document, indent=2, allow_nan=False))
+
+
+"""
+THE RUN
+"""
+
+
+def main(argv=None):
+    """
+    Make one plan from the command line (argv, or sys.argv's) and write its files: the KML,
+    the PNG, the QGC .plan and the resolved settings, all under one stamp. Returns the exit
+    code: 0 written, 1 refused with nothing written, 2 engine error (traceback on stderr).
+    """
+
+    words = sys.argv[1:] if argv is None else list(argv)
+    as_json = "--json" in words
+    resolved = None
+
+    try:
+        args = _build_parser().parse_args(words)
+
+        if args.list_settings:
+            if as_json:
+                _emit_json({"status": "settings", "engine_version": CONST.ENGINE_VERSION, "settings": settings.describe()})
+            else:
+                _print_listing()
+            return 0
+
+        file_values = settings.read_mission_file(args.mission) if args.mission else {}
+        resolved = settings.resolve(file_values, settings.cli_values(args))
+        plan = planner.plan_mission(resolved)
+
+        stamp = outputs.run_stamp()
+        out_dir = resolved.value("out_dir")
+        writers = {
+            "kml": outputs.write_kml, "png": outputs.write_png,
+            "plan": outputs.write_qgc_plan, "settings": outputs.write_resolved_settings,
+        }
+        files = {}
+        try:
+            for kind, writer in writers.items():
+                files[kind] = writer(plan, out_dir, stamp)
+        except Exception:
+            # A run writes all four files or none: an engine error mid-write takes back the rest.
+            for path in files.values():
+                os.remove(path)
+            raise
+
+    except PlanRefused as refused:
+        what_resolved = resolved if resolved is not None else getattr(refused, "settings", None)
+        if as_json:
+            _emit_json({
+                "status": "refused",
+                "engine_version": CONST.ENGINE_VERSION,
+                "reasons": [_reason_json(reason) for reason in refused.reasons],
+                "settings": what_resolved.as_json() if what_resolved is not None else {},
+            })
+        else:
+            print("Refused: no plan was written.")
+            for reason in refused.reasons:
+                print(f"  - {reason.message}")
+        return 1
+
+    except Exception as error:
+        traceback.print_exc(file=sys.stderr)
+        if as_json:
+            _emit_json({
+                "status": "error",
+                "engine_version": CONST.ENGINE_VERSION,
+                "message": f"{type(error).__name__}: {error}",
+            })
+        else:
+            print(f"Engine error: {type(error).__name__}: {error}")
+        return 2
+
+    if as_json:
+        _emit_json({
+            "status": "written",
+            "engine_version": CONST.ENGINE_VERSION,
+            "settings": resolved.as_json(),
+            "plan": _plan_json(plan),
+            "files": files,
+            "pilot_notes": list(plan.pilot_notes),
+        })
+    else:
+        _print_summary(
+            plan, files["kml"], files["png"], files["plan"], plan.mission_request.valid_time,
+            settings_path=files["settings"],
+        )
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

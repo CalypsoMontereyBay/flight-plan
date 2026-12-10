@@ -32,11 +32,18 @@ route as `.kml` and `.png`. See [`README.md`](README.md) for the full descriptio
 (live NWS weather) and C-1 (along-track payload mount) are complete and tested. C-2 is
 HALF BUILT and has been RE-SCOPED — it is no longer a gate. Step J (JSON output) is
 COMPLETE as of 2026-09-30, Step K (S3 adoption) CLOSED on 2026-11-03, and Step F (mission
-and aircraft configurability) is next. Its design was settled with the user on 2026-11-06,
-and F-1's functions were agreed the same day. F-1's build began on 2026-11-08: WP-0, the
-shared contract, and WP-1, `settings.py`, are in.** See
+and aircraft configurability) is under way. Its design was settled with the user on
+2026-11-06, and F-1's functions were agreed the same day. **F-1 is COMPLETE as of
+2026-12-09 (189 tests):** WP-0, the shared contract, and WP-1, `settings.py`, landed on
+2026-11-08, and WP-2 (`profiles.py`), WP-3 (the strict date and time), WP-4 (the item 11
+fixes), WP-5 (the gust fix), WP-6 (`plan_mission` and sites on the request), WP-7 (the
+outputs' home, stamp and settings file), WP-8 (the entry point), WP-9 (its tests) and
+WP-10 (the audit) on 2026-12-09. F-2 is next in the slicing.** See
 [Operating constraints](#operating-constraints--2026-09-08-supersedes-earlier-scoping) and
-the [V2 roadmap](#v2-roadmap--what-comes-next).
+the [V2 roadmap](#v2-roadmap--what-comes-next). **The user's organization added three
+requirements on 2026-12-09:** permission-only airspace shown on every plan's figure, a
+0.25 nmi standoff from land, and a geofence around the survey area. They are recorded, not
+yet designed: see [New requirements](#new-requirements-the-users-organization-2026-12-09--not-yet-designed).
 
 **Step J is COMPLETE as of 2026-09-30: J-0 through J-8 are done (94 tests green, also
 under `-W error`). Every run writes a QGC `.plan`, and the terminal summary reports the
@@ -74,7 +81,7 @@ section wins.
    writer must exist before *any* other V2 work resumes. Everything else on the roadmap —
    C-2, D, E, and the new configurability work — is **sidelined** until it lands. See
    [Step J](#j-json-plan-output--complete-2026-09-30). ✅ **It landed on 2026-09-30:**
-   Step J is complete, and F is next in the execution order.
+   Step J is complete, and F is under way (F-1 complete 2026-12-09).
 2. **The mission must become configurable.** Users set line length, grid width, center
    point, launch point, landing point, desired grid area (honoured when mathematically
    feasible), overlap percentage in **both** the along- and cross-track directions, and
@@ -217,11 +224,13 @@ launch, landing and climb points are chosen for legality and operational feasibi
 > lists the reasons that still stand. The ones fixed since are recorded below as history,
 > because the reasoning is worth keeping and because re-measuring is expensive.
 >
-> **1. Nothing validates anything yet.** `validator.py` holds a docstring and no code, and
-> the engine checks no legality. The RTH/crosswind gate C-2 was scoping is **cancelled**
+> **1. No legality is checked yet.** `validator.py` holds a docstring and no code, and the
+> engine checks no legality. The RTH/crosswind gate C-2 was scoping is **cancelled**
 > (constraint 4). **Decided 2026-11-06:** an unflyable plan (battery, invalid input,
-> geometry, legality) will be refused with its reasons, which Step F builds (F-1, F-6).
-> Until then, two findings from the 2026-11-06 research stand: a Terrace Point plan climbs
+> geometry, legality) is refused with its reasons. **F-1 built the first three
+> (2026-12-09);** legality is F-6. The user's organization also wants permission-only
+> airspace drawn on every figure (2026-12-09, not designed). Until F-6, two findings from
+> the 2026-11-06 research stand: a Terrace Point plan climbs
 > and descends below 1,000 ft over the Monterey Bay sanctuary's Zone 1, which needs a NOAA
 > permit (the Calypso Project holds one, the user said on 2026-11-06), and a grid reaching
 > ~3 nm southeast of M1 enters Monterey's Class C at 2,000 ft. See Step F.
@@ -249,7 +258,7 @@ launch, landing and climb points are chosen for legality and operational feasibi
 > **provisional placeholders** for the S3, and the S2 sweep that was to check them is
 > cancelled. On a day windier than the design wind the downwind lines' first images are
 > banked again. The RPIC sets the
-> design wind per plan (`--design-wind`, m/s at flight altitude). See the Known defects
+> design wind per plan (`--design-wind-ms`, m/s at flight altitude). See the Known defects
 > entry.
 >
 > **5. Today's `.plan` is not ready for a PX4 VTOL or a hexacopter** (read from PX4's
@@ -303,14 +312,20 @@ launch, landing and climb points are chosen for legality and operational feasibi
 
 ## Layout
 
-- `flight_plan_maker.py` — terminal entry point (run this). CLI flags: `--name`, `--out-dir`, `--date`, `--time`,
-  `--design-wind` (m/s at flight altitude; default `DEFAULT_DESIGN_WIND_ALOFT_ms`).
-  Writes the KML, PNG and `.plan`, then prints the total, transit and grid duration and
-  distance, the margin, both bearings, the design wind with the inset and line 1 lead-in it
-  produced, the forecast wind beside them (reported only), the three output paths, and
-  every pilot note on the plan (`RPIC NOTE:` lines). Since K-6 it also prints the phase
-  times (climb, descent overrun, hand-offs) and the climb orbit. See the K-6 bullet under
-  Current state.
+- `flight_plan_maker.py` — terminal entry point (run this). Since F-1's WP-8 its flags are
+  `settings.py`'s, one per setting (`--aircraft` is required; `--list-settings` lists them
+  all), plus `--mission FILE`, `--json` and `--list-settings`. `main(argv)` returns the exit
+  code: 0 written, 1 refused with nothing written, 2 engine error.
+  - It writes the KML, PNG, `.plan` and resolved settings under one stamp.
+  - Then it prints the settings (defaults marked), the takeoff time in its zone and in UTC,
+    the total, transit and grid duration and distance, the margin, both bearings, the
+    design wind with the inset and line 1 lead-in it produced, the forecast wind beside
+    them (reported only), the four output paths, and every pilot note on the plan
+    (`RPIC NOTE:` lines). Since K-6 it also prints the phase times (climb, descent overrun,
+    hand-offs) and the climb orbit.
+  - With `--json`, standard output is one JSON object instead.
+
+  See "WP-8, as built" under Step F.
 - `src/` — engine modules:
   - `constants.py` — engine constants (aircraft, M1, sensor, date/time defaults + timezone, weather, actions).
   - `objects.py` — core classes (Aircraft, **Vehicle**, Sensor, Weather, CurrentSunState,
@@ -318,9 +333,11 @@ launch, landing and climb points are chosen for legality and operational feasibi
     PlanRefused; see [F-1, agreed](#f-1-agreed-2026-11-06)). `Vehicle(Aircraft)` adds the MAVLink protocol
     identity Step J needs — `vehicle_type`, `firmware_type`, `is_VTOL`, `hover_speed_ms` —
     and, since K-2, the optional `transition_height_agl_m` and `waypoint_lookahead_s`.
-    `MissionRequest` carries an optional `climb_waypoint` (K-2).
+    `MissionRequest` carries an optional `climb_waypoint` (K-2), and since F-1's WP-6 the
+    launch, land and centre as `Site`s rather than waypoints.
     ✅ `planner._BlackSwift_S3` constructs one (the S3, since K-3).
-  - `sun.py` — local→UTC datetime resolver (`resolve_mission_datetime`, `mission_datetime`) + pysolar sun azimuth/elevation (`create_sun_state`).
+  - `sun.py` — local→UTC datetime resolver (`resolve_mission_datetime(date_text, time_text, timezone_name)`,
+    strict since F-1's WP-3; `mission_datetime`) + pysolar sun azimuth/elevation (`create_sun_state`).
     The two pysolar calls run inside `_pysolar_without_leap_second_warning()`; see the J-6
     warning gate below.
   - `aircraft_math.py` — endurance → distance budget, duration, battery margin, plus the
@@ -329,20 +346,32 @@ launch, landing and climb points are chosen for legality and operational feasibi
   - `geo.py` — geodesic math + M1-centered lawnmower grid geometry (the M1-centering
     becomes a *default* rather than an invariant under Step F).
   - `weather.py` — **leaf**: live NWS weather for a lat/lon/datetime → populated `Weather`, or `None` (planner falls back to the stub).
-  - `planner.py` — the hub: assembles objects, scores glint, builds the plan.
+  - `planner.py` — the hub: assembles objects, scores glint, builds the plan. Since F-1's
+    WP-6, `plan_mission(settings)` is its entry from resolved settings; `plan_default_mission`
+    stays as a thin wrapper (the S3, Terrace Point and M1).
   - `outputs.py` — KML, PNG and QGC `.plan` writers (`write_kml`, `write_png`,
-    `write_qgc_plan`). The pilot-notes document (constraint 4) is still to come. Files are
-    named `<name>_<YYYYMMDD-HHMMSS>.<ext>`. Seconds were added on 2026-09-25, after two runs
-    within one minute overwrote each other.
+    `write_qgc_plan`), and since F-1's WP-7 the resolved-settings writer
+    (`write_resolved_settings`, `<name>_<stamp>.settings.json`). The pilot-notes document
+    (constraint 4) is still to come. Files are named `<name>_<YYYYMMDD-HHMMSS>.<ext>`.
+    Seconds were added on 2026-09-25, after two runs within one minute overwrote each other.
+    Since WP-7 every writer takes the run's stamp (`run_stamp()`), so a run's files share
+    one.
   - `settings.py` — **leaf** (F-1, WP-1): every mission setting defined once (`SETTINGS`), its
     CLI flags (`add_flags`), the mission file (`read_mission_file`), precedence and checks
     (`resolve` → `MissionSettings`, or one `SettingsRefused`), and `describe()` for
-    `--list-settings`. Nothing imports it until WP-6 and WP-8. See
+    `--list-settings`. The entry point imports it since WP-8. See
     [F-1, agreed](#f-1-agreed-2026-11-06).
+  - `profiles.py` — **leaf** (F-1, WP-2): the sites and aircraft a plan is made from.
+    `load_sites` (the built-ins plus the user's site files), `resolve_place`,
+    `load_aircraft` (built-in names only until F-2) and `fingerprint`. `planner` imports it
+    since WP-6.
   - `validator.py` — **docstring only, no code.** Its docstring still describes the
     **cancelled** C-2 RTH/crosswind gate; read it as history, not as a spec. What
     validation survives is narrowed and sidelined — see Step E.
-- `tests/` — tiered pytest harness (`test_0_*` … `test_6_*`, **eight** files, 140 tests); see [Setup & run](#setup--run).
+- `profiles/sites.json` — the built-in sites (Terrace Point and M1), in the same format as a
+  user's site file. It ships with the repo, and the engine finds it beside `src/`, never in
+  a user folder.
+- `tests/` — tiered pytest harness (`test_0_*` … `test_7_*`, **ten** files, 189 tests, `test_7_entry_point.py` the last); see [Setup & run](#setup--run).
 - `exp2.plan`, `exp..plan` — **real QGroundControl exports for this site**, and until
   2026-09-30 the only ground truth the repo had for the `.plan` format. Several format
   questions that docs left ambiguous are settled by reading them, and the J-7 tests read
@@ -372,11 +401,13 @@ launch, landing and climb points are chosen for legality and operational feasibi
 - Modules import flat (`import constants as CONST`, `from geo import ...`); the entry
   point and `conftest.py` put `src/` on `sys.path`.
 - **Functions work from their parameters, not from module-level singletons.** `planner`
-  declares `_BlackSwift_S3`, `_Launch_Waypoint`, `_M1_Waypoint` and
-  `_BlackSwift_S3_usable_endurance_m` at module scope, and `build_candidate_plan` also
-  *receives* all of them. Reaching for the global inside the function is silently correct
-  today — the singleton is what gets passed — and wrong the moment Step F makes the launch
-  point user-settable or Step G deletes the aircraft singleton. It also makes the function
+  declares `_BlackSwift_S3`, `_BlackSwift_S3_record`, `_BlackSwift_S3_usable_endurance_m`,
+  `_Calypso_payload` and `_BUILT_IN_SITES` at module scope for `plan_default_mission`
+  (`plan_mission` also uses `_Calypso_payload` and `_BUILT_IN_SITES`'s defaults), and
+  `build_candidate_plan` *receives* everything it uses. (The `_Launch_Waypoint`, `_Land_Waypoint` and
+  `_M1_Waypoint` singletons went in F-1's WP-6, when the request began carrying sites.)
+  Reaching for a global inside the function would be silently correct for the default plan
+  and wrong for every plan `plan_mission` makes from settings. It also makes the function
   untestable with any other site or airframe, which is not hypothetical: the J-4 retry and
   boat-launch tests both require passing a different `MissionRequest`.
 - **⚠️ When a name stops describing its contents, SPLIT it — do not redefine it.** This is
@@ -428,7 +459,7 @@ Run from the repo root with the virtualenv active:
 python3 -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-python flight_plan_maker.py        # optional: --name NAME --out-dir DIR
+python flight_plan_maker.py --aircraft blackswift_s3    # --list-settings shows every flag
 ```
 
 Output defaults to `./CALYPSO_OUTPUT` (repo-relative, created on first run); pass
@@ -448,9 +479,13 @@ pytest tests/test_2_derived_math.py -o addopts=""   # one tier, no fail-fast
 Read this before touching the grid, classification, or output code.
 
 - **Selectable date/time (V2 Step A, done).** `flight_plan_maker` takes `--date`/`--time`
-  as **Monterey-local** strings; `sun.resolve_mission_datetime` converts them to a tz-aware
-  UTC instant (DST-aware via `zoneinfo`), defaulting to the V2 constants when omitted, and
-  is lenient (bad input → defaults). `planner._build_dated_objects` builds the sun state /
+  as wall-clock strings in the `timezone` setting's zone (default `America/Los_Angeles`,
+  Monterey local, since F-1's WP-8); `sun.resolve_mission_datetime` converts them to a
+  tz-aware UTC instant (DST-aware via `zoneinfo`). **Since F-1's WP-3 (2026-12-09) it is strict:** it
+  takes the date, the time and an IANA zone, has no defaults of its own, raises on text it
+  can't parse, and refuses a local time a daylight-saving change skips or repeats. Since
+  WP-8 the entry point hands the flags to `settings.py`, which supplies the defaults, and
+  `planner.plan_mission` calls the resolver. `planner._build_dated_objects` builds the sun state /
   mission request / weather **per run** from that instant, so the sun azimuth (and thus
   glint) track the chosen time. `plan_default_mission(name, mission_datetime=None)` falls
   back to the module default. The summary echoes local + UTC.
@@ -512,9 +547,11 @@ Read this before touching the grid, classification, or output code.
 - **Transit-aware sizing (V2 Step J-4, done).** ⚠️ **Read this before touching the budget,
   `geo`'s signature, or anything named `*_distance_m`.** `planner.build_candidate_plan`
   reserves the transit *before* `geo` is allowed to choose N:
-  1. `seed = 2 × distance(launch, M1)`. From Terrace Point it falls **1.0% short** of the
-     measured transit for the S3 (44,773 m against 45,219 m; 0.40% short for the S2 at J-4),
-     and the default plan still fits on the first pass.
+  1. `seed = distance(launch, centre) + distance(centre, land)` since F-1's WP-4 (it was
+     `2 × distance(launch, M1)`, which a boat launch landing ashore under-counted by the
+     whole flight home). From Terrace Point it falls **1.0% short** of the measured transit
+     for the S3 (44,773 m against 45,219 m; 0.40% short for the S2 at J-4), and the default
+     plan still fits on the first pass. The plan records its passes in `fit_passes`.
   2. `grid_budget = usable_endurance − seed`, handed to `_pick_best_orientation`. Since
      K-4 the takeoff and landing phases are subtracted too (see the K-4 bullet below).
   3. After `_reorient_to_launch` and `_classify_waypoints`, the **true** transit is measured
@@ -523,8 +560,12 @@ Read this before touching the grid, classification, or output code.
      on the way back.
   4. If the total does not fit, re-seed with the **measured** transit and loop, bounded by
      `CONST.TRANSIT_FIT_MAX_PASSES`. The measured value is strictly larger than the estimate
-     that just failed, so the budget strictly shrinks and the loop **cannot spin**. If it
-     shrinks past a 3-line grid, `geo` raises — the honest "no grid fits this launch point".
+     that just failed, so the budget strictly shrinks and the loop **cannot spin**. If
+     nothing is left for a grid, or too little for three lines, the plan is refused
+     (`PlanRefused`, rule `battery`, since F-1's WP-4): the honest "no grid fits this launch
+     point". A budget at or below zero is refused before `geo` is called, and `geo`'s own
+     "too small" raise is `geo.GridDoesNotFit(ValueError)`, the only `ValueError` planner
+     turns into a refusal.
   - **The subtraction lives in `planner`, never `geo`.** `make_lawnmower_grid_through_m1`
     takes a centre, an orientation and a distance; it does not know where launch is and
     **must not learn**. Passing launch/land into `geo` is the naive fix and it breaks
@@ -559,7 +600,8 @@ Read this before touching the grid, classification, or output code.
   time includes the 4.9 min of phases. For the S2 it was 25.6 / 41.7 / 67.3 after the
   rollout fix, and 31.3 / 41.6 / 72.9 at J-6. At J-6 a boat launch 2 km from M1 flipped it
   to grid 60.5 min, transit 6.6 min: the Step F argument in two numbers. The S3's boat
-  plan: grid 46.5 min, transit 13.2 min, 7.4 min of it phases.
+  plan: grid 61.5 min, transit 13.6 min, 7.2 min of it phases (since F-1's WP-4; it was
+  46.5 / 13.2 / 7.4 before the 120° cap let its 13-line grid fit).
   - **The grid is costed; the transit is the remainder.** `planner` Step 9 calls
     `route_duration_min(total_grid_distance_m, N, aircraft)` for the grid and subtracts it
     from the total. Every one of the N−1 turn penalties is a grid turn, and the transit legs
@@ -575,11 +617,13 @@ Read this before touching the grid, classification, or output code.
   - Pinned in Tier 3 (`test_flight_splits_into_grid_and_transit`, shore and boat), in closed
     form. The line that asserts transit = distance ÷ cruise is the one to rebase in Step G.
 
-- **Transit bearings (V2 Step J-4.5, done).** `plan.departure_bearing_deg` (**176.3°**
-  for the S3; 174.9° for the S2 after the rollout fix) and `plan.approach_bearing_deg`
-  (**343.3°**; 344.6° for the S2) are set by `set_transit_bearings` from the same
-  waypoint pairs J-4 measures for the transit. Since K-4 the departure bearing points from
-  the pad to the climb point. **Reporting only** — they reach the
+- **Transit bearings (V2 Step J-4.5, done).** `plan.departure_bearing_deg` (**176.1°**
+  for the S3 since F-1's WP-4, 176.3° before; 174.9° for the S2 after the rollout fix) and
+  `plan.approach_bearing_deg` (**343.3°**; 344.6° for the S2) are set by
+  `set_transit_bearings` from the same waypoint pairs J-4 measures for the transit. Since
+  K-4 the departure bearing points from the pad to the climb point. Since WP-4 that climb
+  point sits toward line 1's first turn as `geo` placed it, before Strat 1 moves the turn
+  110 m back, which turned the departure 0.25°. **Reporting only** — they reach the
   terminal summary and the pilot-notes PDF, never the `.plan` (a heading in the file would
   mean a commanded yaw, which the null-yaw decision rules out).
   - ⚠️ **Measure after `_reorient_to_launch`, never before.** Reorientation decides which end
@@ -588,8 +632,9 @@ Read this before touching the grid, classification, or output code.
     `bearing_between(waypoints[-2], waypoints[-1])`, mutation-verified to fail otherwise.
   - The approach sits **6.3° off the pad→M1 reciprocal** (349.6°) for a shore launch (5.0°
     for the S2), because 22.4 km of transit dominates a few-km grid. **A boat launch breaks
-    that** — from 2 km out the S3's approach is 55.4° (305.2° for the S2). Never brief the
-    number from memory; recompute it.
+    that** — from 2 km out the S3's approach is 301.0° over a 4.0 km leg since F-1's WP-4
+    (55.4° before, when that boat flew 11 lines; 305.2° for the S2). Never brief the number
+    from memory; recompute it.
   - Operational use: a wind **from ~163.3°** is a pure tailwind on the approach, which the
     S3 meets as it slows to transition to hover over the pad. A belly landing is now an
     emergency only. Crab on approach at the S3's 21 m/s cruise: 5.5° at 2 m/s crosswind,
@@ -598,7 +643,8 @@ Read this before touching the grid, classification, or output code.
 - **Camera rollout geometry (fast track, built 2026-10-18).** ⚠️ **Read this before touching
   the inset, line 1's first waypoint, or the transit figure.**
   - `MissionRequest.design_wind_aloft_ms` is the RPIC's planning input, in m/s at flight
-    altitude (`--design-wind`, default `DEFAULT_DESIGN_WIND_ALOFT_ms` = 9). The summary
+    altitude (`--design-wind-ms` since F-1's WP-8, `--design-wind` before; default
+    `DEFAULT_DESIGN_WIND_ALOFT_ms` = 9). The summary
     prints the forecast beside it at the 10 m NWS gives it, and never applies it
     (constraint 4).
   - `planner` Step 2 sizes `collection_inset_m = rollout_inset_m(aircraft, design wind)` once,
@@ -606,23 +652,27 @@ Read this before touching the grid, classification, or output code.
     and hands it to `geo`, which places it at both ends of every line and extends each line
     by parallax + inset at each end. `geo` takes it as a parameter, the same contract as the
     payload figures. `V1_COLLECTION_INSET_m` is retired.
-  - **Strat 1, `planner._apply_entry_pushback`.** After `_reorient_to_launch`, and before the
-    transit and bearings are measured, line 1's first turn waypoint moves back along line 1
-    by `entry_pushback_m` at the arrival angle θ (0 at θ ≤ 90°). The plan records
-    `entry_pushback_m` and `entry_arrival_angle_deg`. Moving the waypoint widens θ by ~0.2°
-    from the shore, inside the formula's margin, so it is not iterated.
+  - **Strat 1, `planner._apply_entry_pushback`.** After `_reorient_to_launch` and the climb
+    point, and before the transit and bearings are measured, line 1's first turn waypoint
+    moves back along line 1 by `entry_pushback_m` at the arrival angle θ (0 at θ ≤ 90°). θ is
+    the turn from the climb point (since F-1's WP-4; from the pad before, when the default
+    climb point was placed after the move). The plan records `entry_pushback_m` and
+    `entry_arrival_angle_deg`. Moving the waypoint widens θ by ~0.26° from the shore,
+    inside the formula's margin, so it is not iterated.
   - **The lead-in is counted in the transit.** `geo`'s grid distance starts at the turn
     waypoint `geo` placed, so the pushback is flown but outside the grid, and the launch
     point sets it. It is added to the outbound transit, which keeps grid + transit = flight,
     keeps the J-6 split exact, and lets the J-4 re-seed pay for it. Tier 3 also asserts that
     the flight equals the distance along the plan's own waypoints; that is the check that
     fails if the lead-in is left out.
-  - ⚠️ **Strat 1 explodes near a reversal.** tan(θ/2) runs to infinity at 180°. Shore launches
-    arrive at 1°–126° (60 samples across 2026, 08:00–16:00, measured for the S3 on
-    2026-11-03). The Tier 3/5 boat launch 2 km north of M1 arrived at 178.2° with the S2,
-    and its line 1 lead-in was **7,990 m**. With the S3 it arrives at 113.9° and flies 85 m,
-    but a launch point F-1 makes settable can still arrive near 180°. No CLI path reaches a
-    boat launch until F-1, so this must be settled before or with F-1 (see F-1.5).
+  - ✅ **Strat 1 exploded near a reversal; capped at 120° since F-1's WP-4 (F-1.5,
+    option B).** tan(θ/2) runs to infinity at 180°. Shore launches arrive at 1°–126° (60
+    samples across 2026, 08:00–16:00, measured for the S3 on 2026-11-03). The Tier 3/5 boat
+    launch 2 km north of M1 arrived at 178.2° with the S2, and its line 1 lead-in was
+    **7,990 m**. Now the lead-in is sized at `min(θ, STRAT1_MAX_ARRIVAL_deg)`, the plan
+    keeps the true θ, and above the cap a pilot note says line 1's first images may be
+    banked. A boat 1 km north of M1 arrives at 162.8° and is pushed back 115.9 m, the
+    formula at 120°, where it was 891 m before the cap.
   - Default plan (S3, K-4): 9 lines, inset 601.92 m, θ 118.96°, pushback 110.26 m, 65
     `.plan` items. For the S2 after the rollout fix: 7 lines, 470.62 m, 117.56°, 83.4 m, 51
     items.
@@ -663,8 +713,13 @@ Read this before touching the grid, classification, or output code.
      `NWS_FIELD_LABELS`. Visibility is the everyday case, since NWS covers it only
      8–30 h ahead. "Out of date" means exactly this (the user's choice, 2026-11-03): no
      forecast-age or lead-time threshold exists.
-  4. **The two operator hand-offs**, every plan, because every vehicle is charged them.
-  5. **`RPIC_NOTE_FINAL_FRAME`**, every plan, moved into the tuple unchanged.
+  4. **A turn onto line 1 wider than Strat 1's 120° cap** (`PILOT_NOTE_STRAT1_CAPPED`,
+     since F-1's WP-4): its lead-in is sized at the cap, so line 1's first images may be
+     banked.
+  5. **A re-run on a different engine version** (`PILOT_NOTE_ENGINE_VERSION_CHANGED`, since
+     F-1's WP-6), passed in by `plan_mission` as `extra_notes`.
+  6. **The two operator hand-offs**, every plan, because every vehicle is charged them.
+  7. **`RPIC_NOTE_FINAL_FRAME`**, every plan, moved into the tuple unchanged.
   - ⚠️ **A default never stands in for a forecast.** A wind field `weather.py` defaulted
     reads as dead calm, so it is never compared with the rating, and when the sustained
     wind was defaulted the note says it went unchecked. The stub is never compared at all.
@@ -674,10 +729,11 @@ Read this before touching the grid, classification, or output code.
 
 - **QGC `.plan` writer (V2 Step J-5, built 2026-09-22).** ⚠️ **Read this before touching
   Section 2 of `outputs.py`.** The call chain is
-  `write_qgc_plan(plan, out_dir)` → `_plan_items(plan)` → `_serialize_qgc(plan, items)`,
-  and `_serialize_qgc` calls `_qgc_item(item, jump_id, is_vtol)` once per item. Each
-  `_qgc_item` call reads `_QGC_COMMAND`, `_QGC_ALT_FRAME`, `_qgc_params(item, is_vtol)` and
-  `_qgc_home(items)`. The rules, all enforced and measured:
+  `write_qgc_plan(plan, out_dir, stamp=None)` → `_plan_items(plan)` →
+  `_serialize_qgc(plan, items)`. `_serialize_qgc` calls `_qgc_home(plan)` once for the
+  header, and `_qgc_item(item, jump_id, is_vtol)` once per item. Each `_qgc_item` call reads
+  `_QGC_COMMAND`, `_QGC_ALT_FRAME` and `_qgc_params(item, is_vtol)`. The rules, all
+  enforced and measured:
   1. **The neutral list is read-only** once `_plan_items` returns it. Every QGC dict is
      new, built field by field, so `Source_Action` never reaches the file and a future
      `_serialize_blackswift` can consume the same list.
@@ -687,13 +743,15 @@ Read this before touching the grid, classification, or output code.
      never stored on an item.
   4. **Every number has one source.** Coordinates and altitude come from the item, and the
      serializer never re-reads a constant the item already resolved.
-  5. **Unknown keywords raise** `ValueError` in `_qgc_params`. A missing takeoff raises in
-     `_qgc_home`.
-  - **Home position is derived**, not fixed. `_qgc_home` returns the takeoff item's lat/lon
-    plus `TERRACE_POINT_AMSL_m`, so a boat launch gets its own home (verified on the Tier 3
-    boat plan). `_QGC_PLANNED_HOME_POSITION` was **retired**; it had put the 50 m climb-out
-    height where QGC expects the home's AMSL altitude. Residual: a boat deck sits near sea
-    level, not 16 m. Step F makes launch elevation part of the launch point.
+  5. **Unknown keywords raise** `ValueError` in `_qgc_params`. (Until F-1's WP-7 a missing
+     takeoff also raised in `_qgc_home`; home no longer comes from the takeoff item.)
+  - **Home position is derived**, not fixed. Since F-1's WP-7 `_qgc_home(plan)` returns the
+    plan's launch site's latitude, longitude and elevation, so a boat launch gets its own
+    home and its own deck height (2 m for a 2 m deck, where every home used to say 16 m).
+    `_QGC_PLANNED_HOME_POSITION` was **retired**; it had put the 50 m climb-out height where
+    QGC expects the home's AMSL altitude. Until WP-7 home was the takeoff item's lat/lon plus
+    `TERRACE_POINT_AMSL_m`. It comes from the launch site because F-2 moves a VTOL's takeoff
+    item 300 m out.
   - **Camera items omit all three altitude keys** (`Altitude`, `AltitudeMode`,
     `AMSLAltAboveTerrain`), keyed on the `MISSION` row's `None`. `exp..plan`'s own DO item
     confirms this is what QGC writes; see "What `exp..plan` adds".
@@ -706,7 +764,7 @@ Read this before touching the grid, classification, or output code.
   - Measured on the default plan, flown by the S3 since K-3 (2026-11-03): 65 items = 7N + 2;
     commands 16×45, 206×18, 84×1, 85×1 (VTOL takeoff and land); frames 0×45, 2×18, 3×2;
     header vehicle 21, firmware 0, cruise 21, hover 1; 34,257 bytes. The S3's boat plan gives
-    79 = 7·11 + 2. A PX4 fixed wing flying the default mission (`_fixed_wing_plan()`, the S2's
+    93 = 7·13 + 2 since F-1's WP-4 (79 = 7·11 + 2 before). A PX4 fixed wing flying the default mission (`_fixed_wing_plan()`, the S2's
     numbers) gives 51 = 7·7 + 2 with 22/21, and a multirotor gives 22/21 with `hoverSpeed`.
     For the S2 at J-5 the default was 65 items with 22/21, 34,248 bytes (35,615 before the
     camera-key fix).
@@ -747,6 +805,19 @@ Read this before touching the grid, classification, or output code.
   Re-run on 2026-11-08 after F-1's WP-0: it held on all three dates, with 126 tests under
   `-W error` and pyright at 0 errors. After WP-1 the same day: 140 tests under `-W error`
   and pyright 0. The entry point was untouched, since nothing imports `settings.py` yet.
+  After WP-2 (2026-12-09): 150 tests under `-W error` and pyright 0, again with the entry
+  point untouched. After WP-3 and WP-5 and their test audits (2026-12-09): 154 tests under
+  `-W error` and pyright 0. WP-3 changed an import and one call in the entry point, not what it prints. It
+  ran under `-W error` with no flags and with `--date`. After WP-4 (2026-12-09): 159 tests
+  under `-W error` and pyright 0. The entry point exited 0 with nothing on stderr under
+  `-W error` on 2026-01-01, 2026-12-11 (a live-forecast date) and 2027-02-15.
+  After WP-6 (2026-12-09): 168 tests under `-W error`, pyright 0, and the entry point
+  clean on the same three dates. After WP-7: 170 tests under `-W error` and pyright 0; the
+  entry point is unchanged until WP-8. After WP-8 and WP-9, which changed the summary: 188 tests
+  under `-W error`, pyright 0, and the entry point (with `--aircraft blackswift_s3`) exiting
+  0 with nothing on stderr on 2026-01-01, 2026-12-11 and 2027-02-15, and in `--json` mode.
+  At WP-10, after the WP-9 audit's fixes: 189 tests under `-W error`, pyright 0, and the
+  same three dates and `--json` clean.
   - `simplekml`'s `codecs.open()` DeprecationWarning is **fixed at source**. `write_kml`
     writes `kml.kml()` itself with `open(..., encoding="utf-8", newline="")` instead of
     calling `kml.save()`. Verified byte-identical to `save()`.
@@ -800,7 +871,17 @@ Read this before touching the grid, classification, or output code.
   VTOL takeoff test checks a vehicle's own transition height; and the summary test checks
   "from the pad". 120. F-1's WP-0 (2026-11-08) added six Tier 0 tests for the refusal
   contract (`Site`, `Reason`, `PlanRefused`): 126. WP-1 added `tests/test_1_settings.py`,
-  14 Tier 1 tests of the settings: 140.
+  14 Tier 1 tests of the settings: 140. WP-2 (2026-12-09) added `tests/test_1_profiles.py`,
+  10 Tier 1 tests of the sites and aircraft profiles: 150. WP-3 replaced the four lenient
+  resolver tests in `test_1_datetime_and_sun.py` with strict ones. WP-5 added one gust test
+  to Tier 1's `test_3_weather.py`. The test audits added one profiles test and two resolver
+  tests: 154. WP-4 added five tests across Tier 3's `test_4` and changed four in `test_4`
+  and `test_5`: 159. The WP-4 test audit added two more, and WP-6 seven: 168. WP-7 added two
+  Tier 5 tests to `test_6_outputs.py` (the run's stamp, the settings file) and rewrote the
+  home test: 170. WP-8 retired the test of `_design_wind_ms` (WP-9 covers the flag), and
+  the WP-6 audit added two: 171. The WP-7 audit added five to `test_6`, and WP-9 added
+  `tests/test_7_entry_point.py`, 12 Tier 5 tests of the entry point: 188. The WP-9 audit
+  added one and extended seven: 189.
 - **Known defects and deferred items:**
   - ✅ ~~The budget and the reported duration exclude the transit legs.~~ **Fixed in J-4.**
   - ✅ ~~Launch/land constants are stale.~~ **Fixed in J-1**, and the waypoint names followed
@@ -859,7 +940,7 @@ Read this before touching the grid, classification, or output code.
       Five closed-form Tier 2 tests took the suite to 99.
     - **R-3 to R-7 built 2026-10-18:** `geo` takes the inset as a parameter, `planner` sizes
       it from `MissionRequest.design_wind_aloft_ms` and applies Strat 1, `--design-wind`
-      reaches the summary with the forecast beside it, and five relationship tests take the
+      (`--design-wind-ms` since F-1's WP-8) reaches the summary with the forecast beside it, and five relationship tests take the
       suite to 104. How it works is in the camera rollout bullet under Current state.
     - **What still stands:**
       - The S2 loop sweep that was to check the geometry as built is cancelled (2026-10-18),
@@ -870,7 +951,7 @@ Read this before touching the grid, classification, or output code.
         acceptance radius of the S3's flight management system.
       - A design wind below the day's real wind brings back banked first images on the
         downwind lines. The summary shows the forecast beside the design wind for that reason.
-      - Strat 1 near a reversal (the boat case above) waits on F-1.5.
+      - ✅ Strat 1 near a reversal (the boat case above) is capped at 120° since F-1's WP-4.
     - **Measured cost, with Strat 1, for the S3** (2026-11-03, K-4 phases paid for):
       - 9 lines hold up to a design wind of **14.1 m/s at altitude**. The margin falls from
         18.7 min at 0 m/s to 15.7 min at 9 m/s and 13.6 min at 14 m/s.
@@ -905,7 +986,8 @@ Read this before touching the grid, classification, or output code.
 **Execution order as of 2026-11-06: `J` → `K` → `F` → `C-2 (re-scoped)` → `D`.** F took in
 most of `G` and `E`'s legality checks on 2026-11-06, so neither has scope of its own left.
 **J is complete (2026-09-30). K, S3 adoption, CLOSED on 2026-11-03 without K-5, the
-BlackSwift writer. F is next, and its design was settled on 2026-11-06.** Letters record the order
+BlackSwift writer. F is under way: its design was settled on 2026-11-06, and F-1 is complete
+(2026-12-09).** Letters record the order
 steps were *scoped*, not the order they are *built* — the same convention the `V1_`
 constant prefixes follow.
 
@@ -949,9 +1031,10 @@ does not import as a flyable mission — which is the entire reason this jumped 
   speed, so the along-track overlap survives conditions the engine deliberately no longer
   models (constraint 4). Time-based triggering would silently stretch and compress the
   overlap leg by leg.
-- **Home position** = the plan's own takeoff coordinate, which is Terrace Point by default.
-  It is derived by `outputs._qgc_home` rather than read from a constant (decided
-  2026-09-22), and its altitude is `TERRACE_POINT_AMSL_m`.
+- **Home position** = the plan's launch site, which is Terrace Point by default. It is
+  derived by `outputs._qgc_home` rather than read from a constant (decided 2026-09-22).
+  Until F-1's WP-7 it was the takeoff item's lat/lon at `TERRACE_POINT_AMSL_m`; since WP-7
+  it is the launch site's latitude, longitude and elevation.
 
 **The structural fact of J — waypoints expand 1→N.** Camera control is a *separate mission
 item*, not an attribute of a waypoint, so one `Waypoint` can emit two items. Consequences:
@@ -1031,7 +1114,8 @@ TOTAL FLIGHT              77,296 m  |  72.9 min  |  margin 17.1 min   FITS
 - **"or a stationary boat" is the escape hatch, and it is now measurable.** A launch 2 km
   from M1 yields **N=13 instead of N=9**, pinned by a Tier 3 test. Transit is **54% of the
   battery** before a single science line is flown (47% of the S3's usable distance, which
-  gets 11 lines from that boat against 9 from the shore). That reframes Step F from partner
+  gets 13 lines from that boat against 9 from the shore since F-1's WP-4 capped Strat 1;
+  11 before). That reframes Step F from partner
   convenience into the largest efficiency lever the engine has.
 
 **✅ LAUNCH AND RECOVERY — SETTLED, AND SIMPLER THAN FEARED** (decided 2026-09-08, for the
@@ -1290,8 +1374,11 @@ for each change. In outline:
     shore approach is 22.8 km, against the 6.8 km the descent needs, so the overrun is 0.
     The `.plan` has 65 items, its VTOL takeoff at 10 m. **The K-3 prediction of 7 lines was
     wrong:** it charged the 5.4 min descent as extra time, which the descend-on-approach
-    answer removes. The boat 2 km north of M1: 11 lines, 59.7 min, a 3.6 km approach and a
-    **2.5 min overrun**. It now arrives at 113.9° with an 85 m lead-in, not the S2's 178.2°.
+    answer removes. The boat 2 km north of M1, at K-4: 11 lines, 59.7 min, a 3.6 km approach
+    and a **2.5 min overrun**, arriving at 113.9° with an 85 m lead-in, not the S2's 178.2°.
+    (History: since F-1's WP-4 capped Strat 1 at 120°, that boat's first 13-line grid fits.
+    It arrives at 177.0° with a 115.9 m lead-in and the cap's pilot note: 13 lines,
+    75.1 min, a 4.0 km approach and a 2.26 min overrun.)
 - **K-1 to K-4 and K-6 were committed by the user** (`b3337b6`, `677f68a`, `afcb6f4`, `701794c`). The two
   decisions left open at the 2026-10-27 pause were settled on 2026-11-03:
   1. **Per-vehicle phase charging is left to Step G.** The default aircraft may change
@@ -1321,28 +1408,32 @@ for each change. In outline:
 - ✅ **Tests** that read the S2 as the default aircraft were rebased in K-3, and the gap
   K-3 left (a fixed wing's takeoff altitude) was closed in K-7.
 
-### F. Mission and aircraft configurability (NEXT — DESIGN SETTLED 2026-11-06)
+### F. Mission and aircraft configurability (UNDER WAY — F-1 COMPLETE 2026-12-09)
 Per constraints 2 and 3 as amended on 2026-11-06. Step F's goal is **plans ready for a
 real-world test on a PX4 VTOL and a hexacopter, both flown through QGC.** It takes in most
 of Step G (aircraft profiles, the multirotor branch, per-vehicle phases) and Step E's
 legality checks. The design was settled with the user in a 33-question session on
-2026-11-06. **F-1's build began on 2026-11-08, and WP-0 and WP-1 are in.** The user wants
-to be closely involved in this phase, and agreed F-1's functions item by item on
-2026-11-06, before any code.
+2026-11-06. **F-1 is complete: WP-0 and WP-1 landed on 2026-11-08, and WP-2 to WP-10 on
+2026-12-09.** The user wants to be closely involved in this phase, and
+agreed F-1's functions item by item on 2026-11-06, before any code.
 
-**▶ START HERE (2026-11-08): F-1 is being built. WP-0 and WP-1 are in.**
+**▶ START HERE (2026-12-09): F-1 is complete. Next, the new requirements' questions, then F-2.**
 - **Git.** The branch is `custom-missions`, off `main` at `f2dab26` (PR #3's merge). The user
-  committed WP-0 (`61fb17e`, `aa1f4be`, `11a721c`). WP-1 (`src/settings.py`,
-  `tests/test_1_settings.py`) and these doc edits were uncommitted on 2026-11-08. Git is the
-  user's.
+  committed WP-0 (`61fb17e`, `aa1f4be`, `11a721c`) and WP-1 (`6b4bdba`). Everything since,
+  and these doc edits, were uncommitted on 2026-12-09. Git is the user's.
 - F-1's functions, rules and work packages are in [F-1, agreed](#f-1-agreed-2026-11-06), and
-  WP-0 and WP-1 as built are under the package table there. The planning artifact's F-1 card
-  holds the same packages in detail. The user directs who builds which, and some run in
-  parallel.
-- **Next: the rest of the parallel wave**, WP-2 to WP-5 and WP-9, then WP-6 to WP-8 in order.
-  Ask who builds which before starting. On WP-0 the user built `Site`, `Reason` and the
-  constants, and Claude built `PlanRefused`, the note templates and the Tier 0 tests. Claude
-  built WP-1, with the user approving each diff.
+  each package as built is under the package table there. The planning artifact's F-1 card
+  holds the same packages in detail.
+- **The user's process for the rest of F-1 (2026-12-09):** Claude builds WP-2 to WP-10 in
+  dependency order (WP-5, independent of the rest, came before WP-4), testing along the way,
+  and starts no package until the last one's changes pass the suite. For each package an agent audits the new test code, and after each package's docs
+  and memory update a second agent checks them. When all is done, the planning artifact is
+  brought fully up to date.
+- **Done:** every package, its test audit and its doc check, and the artifact brought up
+  to date. See "WP-10, as built" for the final audit and the S3 baseline.
+- **Next:** the user's answers to the open questions on their organization's three new
+  requirements (below), then F-2, which still waits on the test airframes' numbers. The
+  user bumps `ENGINE_VERSION` with the push that ends F-1 and starts F-2 (decision 7).
 
 #### Decided 2026-11-06
 - **Refusals.** No unflyable plan is ever written: the user is told why, and no files are
@@ -1441,7 +1532,7 @@ F-1 settled the naming rule: a key carries its unit, and its flag is `--` plus t
 | Step | Builds |
 |---|---|
 | F-1 | Settings and places: see [F-1, agreed](#f-1-agreed-2026-11-06) |
-| F-2 | Aircraft profiles (built-in S3, test VTOL, test hexacopter) and PX4-correct plans: per-class phases, the new `.plan` items, home from the launch point rather than the takeoff item, the multirotor grid branch, pilot notes (`TRIG_MODE=4`; hand-offs only when the profile has them), QGC round trips on both aircraft |
+| F-2 | Aircraft profiles (built-in S3, test VTOL, test hexacopter) and PX4-correct plans: per-class phases, the new `.plan` items (home already comes from the launch point, since F-1's WP-7), the multirotor grid branch, pilot notes (`TRIG_MODE=4`; hand-offs only when the profile has them), QGC round trips on both aircraft |
 | F-3 | The remaining mission settings: altitude, reserve, overlaps, off-nadir, outputs, climb point and radius |
 | F-4 | The grid model: centre as a location, any count ≥ 1, the overflight flag, the requested imaged box, imaged area. It also decides the fate of the three unread `V1_DEFAULT_*_km` constants, since no default request exists |
 | F-5 | The sun at mid-grid, and forecasts at launch and grid centre |
@@ -1465,7 +1556,7 @@ but a rule changes only with the user.
    thin wrapper (the S3 and the defaults), so the suite doesn't churn.
 2. **Keys carry units.** A flag is `--` plus the key with `_` turned to `-`:
    `design_wind_ms` → `--design-wind-ms`. `--design-wind` is retired, and using it is
-   refused with "did you mean `--design-wind-ms`". This replaces F-0's "keep the existing
+   refused with "did you mean `--design-wind-ms`" (built in WP-8). This replaces F-0's "keep the existing
    flags".
 3. **Precedence:** defaults < `--mission FILE` < CLI. `--mission`, `--json` and
    `--list-settings` are CLI-only. A JSON value must have its setting's JSON type, and a CLI
@@ -1498,7 +1589,7 @@ but a rule changes only with the user.
    later site-file edit can't change a re-run. The aircraft is written by reference, so a
    private profile's numbers never leave the user's machine. On a re-run, a changed hash
    refuses and a different engine version adds a pilot note. All of a run's files share
-   one timestamp; today `outputs._output_path` takes a fresh one per file.
+   one timestamp (since WP-7; until then `outputs._output_path` took a fresh one per file).
 7. **Engine version:** `ENGINE_VERSION` in `constants.py`, `"2.F-1"` for F-1. The user's
    rule (2026-11-08): bump it with every push that ends one step and starts the next.
    Version 3 begins after Step F.
@@ -1553,32 +1644,34 @@ but a rule changes only with the user.
     - **The S3 baseline is checked once, at the F-1 audit:** the default `.plan` is
       unchanged apart from the climb-point fix's small move. No golden file.
 15. **The PR #3 leftovers, all four:**
-    - The plan records `fit_passes`, and the re-seed test asserts that a launch at M1 takes
-      2 or more.
-    - A `windGust` in an unknown unit joins `stale_fields`.
+    - ✅ The plan records `fit_passes`, and the re-seed test asserts that a launch at M1 takes
+      2 or more (WP-4, 2026-12-09). Measured, only design winds of 13–15 m/s take 2 from M1,
+      so the test asserts it for at least one wind across the range.
+    - ✅ A `windGust` in an unknown unit joins `stale_fields` (WP-5, 2026-12-09).
     - ✅ The stray `test` line in `constants.py` is gone (WP-0, 2026-11-08).
-    - `MissionRequest.grid_orientation_deg` goes. `require_m1_overflight` waits for F-4's
+    - ✅ `MissionRequest.grid_orientation_deg` is gone (WP-6). `require_m1_overflight` waits for F-4's
       `overfly_centre`.
 
 **F-1's settings:** `name`, `out_dir`, `date`, `time`, `timezone`, `aircraft`, `sites`,
 `launch`, `land`, `centre`, `design_wind_ms`. F-3, F-4 and F-6 add theirs.
 
-**Work packages.** The planning artifact's F-1 card holds them in detail, and the user
-directs who builds which. WP-0 lands first, because the others build against it.
+**Work packages.** The planning artifact's F-1 card holds them in detail. The user directed
+who built WP-0 and WP-1, and on 2026-12-09 handed Claude WP-2 to WP-10 (see START HERE).
+WP-0 lands first, because the others build against it.
 
 | WP | Builds | Files | Needs | State |
 |---|---|---|---|---|
 | 0 | The contract: `Site`, `Reason`, `PlanRefused`; `ENGINE_VERSION`, `STRAT1_MAX_ARRIVAL_deg` and the new note templates; the stray `test` line | `objects.py`, `constants.py` | — | ✅ 2026-11-08 |
 | 1 | `settings.py` and its tests | `settings.py`, a new test file | 0 | ✅ 2026-11-08 |
-| 2 | `profiles.py`, `profiles/sites.json` and their tests | `profiles.py`, `profiles/`, a new test file | 0 | ready |
-| 3 | The strict `resolve_mission_datetime` | `sun.py`, `test_1` | 0 | ready |
-| 4 | The item 11 fixes and `fit_passes`, inside `build_candidate_plan` | `planner.py`, `test_4` | 0 | ready |
-| 5 | The gust leftover | `weather.py`, `test_3` | — | ready |
-| 6 | `plan_mission`, `MissionRequest`'s sites, the wrapper | `planner.py`, `objects.py`, tests | 1–4 | |
-| 7 | `_qgc_home` from the launch site, `write_resolved_settings`, one stamp per run | `outputs.py` | 1, 6 | |
-| 8 | `main(argv) -> int`, `--json`, `--list-settings`, exit codes, the Settings block | `flight_plan_maker.py` | 6, 7 | |
-| 9 | The Tier 5 entry-point tests | a new test file | written after 0; green after 8 | ready to write |
-| 10 | The audit and the docs | — | all | |
+| 2 | `profiles.py`, `profiles/sites.json` and their tests | `profiles.py`, `profiles/`, a new test file | 0 | ✅ 2026-12-09 |
+| 3 | The strict `resolve_mission_datetime` | `sun.py`, `test_1` | 0 | ✅ 2026-12-09 |
+| 4 | The item 11 fixes and `fit_passes`, inside `build_candidate_plan` | `planner.py`, `geo.py`, `objects.py`, `test_4`, `test_5` | 0 | ✅ 2026-12-09 |
+| 5 | The gust leftover | `weather.py`, `test_3` | — | ✅ 2026-12-09 |
+| 6 | `plan_mission`, `MissionRequest`'s sites, the wrapper | `planner.py`, `objects.py`, tests | 1–4 | ✅ 2026-12-09 |
+| 7 | `_qgc_home` from the launch site, `write_resolved_settings`, one stamp per run | `outputs.py`, `constants.py` (`EXTENSION_SETTINGS`), `profiles.py` (`_canonical`), `test_6` | 1, 6 | ✅ 2026-12-09 |
+| 8 | `main(argv) -> int`, `--json`, `--list-settings`, exit codes, the Settings block | `flight_plan_maker.py`, `objects.py` (`valid_time`) | 6, 7 | ✅ 2026-12-09 |
+| 9 | The Tier 5 entry-point tests | a new test file | written after 0; green after 8 | ✅ 2026-12-09 |
+| 10 | The audit and the docs | — | all | ✅ 2026-12-09 |
 
 **WP-0, as built (2026-11-08).** The user built `Site`, `Reason`, `ENGINE_VERSION` and
 `STRAT1_MAX_ARRIVAL_deg`, which sits in the rollout block beside the other Strat 1
@@ -1632,7 +1725,7 @@ audited.
     crashes the writer with a `FileNotFoundError`.
   - `timezone` must be an exact IANA name from `zoneinfo.available_timezones()`, because
     macOS's own lookup accepts `america/los_angeles`.
-  - A site name can't contain a comma, because a comma means coordinates. WP-2 must refuse a
+  - A site name can't contain a comma, because a comma means coordinates. WP-2 refuses a
     site file's name that has one.
   - A launch that fails its check leaves `land` unresolved, with one reason, not two.
 - **`describe()`** gives `key`, `flag`, `kind`, `unit`, `required`, `default`, `follows`,
@@ -1644,50 +1737,424 @@ audited.
   `maximum` check has no test, because no F-1 setting has a maximum; F-3's percentages bring
   the first.
 - **Left for later:**
-  - The aircraft hint names `blackswift_s3` literally; WP-2 owns the built-in list.
+  - The aircraft hint names `blackswift_s3` literally. Since WP-2 a Tier 1 test checks that
+    it names every built-in in `profiles.BUILT_IN_AIRCRAFT`.
   - **On a re-run,** the resolved-settings file sets every key, so every setting reads
-    "given". Its `resolved.given` could restore the original marks. Decide at WP-7.
+    "given". Its `resolved.given` could restore the original marks. **Decided at WP-7
+    (Claude, under the user's process; the user may revisit it):** left as is. The first
+    run's settings file keeps the original marks in `resolved.given`, and a re-run makes
+    the same `.plan` either way. The re-run's own settings file doesn't keep them: its
+    `given` lists every key.
+
+**WP-2, as built (2026-12-09).** Claude built it, under the user's process for the rest of
+F-1. `src/profiles.py` is a leaf that imports only `constants` and `objects`.
+- **Sites.** `profiles/sites.json` holds Terrace Point (36.94840, −122.06538, 16 m) and M1
+  (36.750, −122.020, 0 m) as `{"sites": [{"name", "label", "lat", "lon", "elevation_m"}]}`.
+  `BUILT_IN_SITES_PATH` finds it beside `src/`, whatever the working directory.
+  - `load_sites(paths=())` returns the built-ins, then each file's sites, in order. Every
+    entry is checked: no keys beyond the five; a name with no comma; a label that is text;
+    lat within ±90, lon within ±180 and a finite elevation, none of them JSON `true`. All
+    problems are collected into one `PlanRefused` (`invalid_input`, setting `sites`). An
+    unusable file (unreadable, not UTF-8 JSON, a key set twice, not exactly
+    `{"sites": [...]}`) is one reason, and the other files are still checked.
+  - **A name defined twice is refused, never shadowed:** inside one file, across files, or
+    against a built-in. A repeat is found even when its first definition has a problem of
+    its own, so one refusal names both. The reason names where each definition is.
+  - `resolve_place(place, sites, setting)` looks a name up, or turns `"lat,lon,elevation_m"`
+    into a `Site` whose `name` is `None`. An unknown name is refused under the setting that
+    gave it, listing the names known. `Site`'s `name` annotation was widened to `str | None`
+    for this.
+- **Aircraft.** `load_aircraft(ref)` returns `(Vehicle, record)`. `BUILT_IN_AIRCRAFT` holds
+  only `blackswift_s3`, a profile dict built from the `BLACKSWIFT_S3_*` constants, plus
+  `TRANSITION_REL_m` and `BLACKSWIFT_FMS_LOOKAHEAD_s`. Its keys are a first draft of F-2's
+  aircraft file. Each load builds a new `Vehicle`.
+  - The record is `{"ref", "name", "sha256"}`, so a resolved-settings file keeps no numbers.
+  - A ref with `/` or `\`, or ending `.json`, is refused as a path ("aircraft profile files
+    arrive in F-2"). Any other unknown name is refused, listing the built-ins. Both use
+    setting `aircraft`.
+  - `fingerprint(profile)` is the sha256 of `json.dumps(sort_keys=True,
+    separators=(",", ":"), allow_nan=False)`. Key order and whitespace don't change it; any
+    value does, `21` against `21.0` included, which F-2's file format has to settle. A NaN
+    raises `ValueError`.
+- **Tests:** 11 Tier 1 tests in `tests/test_1_profiles.py`, also under `-W error`; pyright 0.
+  - The built-in places are written out as literals. The S3 is compared with its constants
+    field by field.
+  - A profile with all 13 values distinct proves each lands in its own `Vehicle` field.
+  - The fingerprint's exact form is pinned against a hand-written sha256.
+- **The test audit (an agent, 2026-12-09)** made 40 deliberate breaks, and 20 survived the
+  first suite. The tests were strengthened, and it found the code gap above (a repeat missed
+  behind a flawed first definition). Re-run on the final code, all 40 are caught.
+
+**WP-3, as built (2026-12-09).** `sun.resolve_mission_datetime(date_text, time_text,
+timezone_name)` returns the UTC instant of a takeoff given on the zone's wall clock.
+- **No defaults:** `settings.py` supplies them and checks the text.
+  - Text that still doesn't parse (`strptime` on `%Y-%m-%d %H:%M`, which refuses `10:00Z`)
+    raises `ValueError`.
+  - A zone the tz database lacks raises `zoneinfo.ZoneInfoNotFoundError`.
+  - Both are engine bugs, never refusals.
+- **A clock change refuses** (`invalid_input`, setting `time`, detail `given`, `date` and
+  `timezone`), with a message suggesting `--timezone UTC`:
+  - a time the spring gap skips, detected because it comes back from UTC as another wall
+    time (2026-03-08 02:30 Pacific);
+  - a time the autumn repeat passes twice, detected because its two `fold`s have different
+    offsets (2026-11-01 01:30).
+- `DEFAULT_DATE_TEXT` and `DEFAULT_TIME_TEXT` are the V2 defaults as text, and
+  `sun.mission_datetime` is built from them through the new resolver.
+- **A stopgap in `flight_plan_maker.main`** filled in those defaults before the call, until
+  WP-8 handed the flags to `settings.py` and retired it. While it stood, a refused time
+  reached the terminal as a traceback, and the suggested `--timezone` flag didn't exist.
+- **Tests:** four lenient tests were replaced by strict ones (another zone, the module
+  default, unparseable text, the Pacific gap and repeat). The test audit (an agent) made 26
+  deliberate breaks and 5 survived. It added London's gap and repeat, an unknown zone, and
+  the refusal's detail on both cases. The breaks left surviving were one message-wording
+  break and two in the stopgap, which WP-8 retired; WP-9's DST-gap refusal test covers the
+  path that replaced it.
+
+**WP-5, as built (2026-12-09).** In `weather.get_weather`, a `windGust` whose unit fails
+conversion now joins `Weather.stale_fields`, as `windSpeed` and `windDirection` do. The
+default gust is 0 m/s, so before the fix an unconvertible gust passed silently as calm. Now
+the defaulted-fields pilot note names it. It is not half of the wind vector, so
+`wind_is_measured` doesn't depend on it.
+- **Tests:** one new test (a gust in a made-up unit, with and without a sustained wind, and
+  the km/h control). The audit (an agent) found 3 surviving breaks of the gust path. They are
+  now caught by assertions added to the out-of-coverage and bad-unit tests.
+
+**WP-4, as built (2026-12-09).** The item 11 fixes, inside `planner.build_candidate_plan`.
+- **The seed** is `d(launch, centre) + d(centre, land)`. A boat 2 km north of M1 that lands
+  at Terrace Point now fits on its first pass, with `geo` handed exactly the battery less
+  that seed and the phases. The old seed would have handed `geo` 20.4 km more.
+- **`CandidatePlan.fit_passes`** records the passes the fit loop took (1 on the default
+  plan).
+- **The climb point comes first.** After `_reorient_to_launch`, the default climb point is
+  placed r + 100 m from the pad toward line 1's first turn as `geo` placed it. Then Strat 1
+  measures the arrival from the climb point (the request's, when it gives one). The
+  departure bearing moved 0.25°, to 176.1°. Nothing else in the default plan moved at two
+  decimals (θ 118.96°, lead-in 110.26 m, 74.3 min, 65 items, 34,257 bytes).
+- **The climb-orbit check** (`_check_climb_orbit_clears_line_one`). A pad nearer line 1's
+  first turn than 2r + 100 m (1,100 m for the S3) is refused (`geometry`, setting
+  `launch`, detail `distance_m` and `needed_m`). The reason names both distances, and that a
+  climb point or a smaller radius (F-3) would fix it.
+  - It runs only for the default climb point. A climb point the request gives isn't checked
+    yet: F-3 makes it a setting and should settle that check.
+  - This is for now: the user wants such a plan modified instead, a design still to come.
+- **Strat 1 is capped** at `min(θ, STRAT1_MAX_ARRIVAL_deg)`. The plan keeps the true θ, and
+  above 120° `_pilot_notes` adds `PILOT_NOTE_STRAT1_CAPPED`, after the weather notes and
+  before the hand-off note. `entry_pushback_m` is unchanged.
+- **`_check_minimum_legs`** is handed the legs flown, `[climb point] + waypoints[1:]`. It
+  refuses (`geometry`, detail `from`, `to`, `leg_m`, `capture_distance_m`) instead of
+  raising `ValueError`.
+- **Battery refusals** (`battery`, detail `usable_distance_m` and `grid_budget_m`):
+  - a grid budget at or below zero is refused before `geo` is called;
+  - `geo`'s "too small" raise became `geo.GridDoesNotFit(ValueError)`, and planner turns
+    exactly that into a refusal. The fit loop not converging stays an engine error.
+- **The 2 km test boat changed.** It used to re-seed down to 11 lines at 113.9°. With the
+  cap its first 13-line grid fits: it arrives at 177.0° with a 115.9 m lead-in and the cap's
+  pilot note (13 lines, 75.1 min, a 14.9 min margin, a 4.0 km approach at 301.0°, 93 `.plan`
+  items).
+- **Measured from the planner** (2026-12-09): a launch more than about 45 km from M1 leaves
+  nothing for a grid (refused before `geo`). At 44 km about 2.2 km is left, too little for
+  three lines (refused through `GridDoesNotFit`).
+- **Tests:** five new and four changed across `test_4` and `test_5`, 159 in all.
+  - The new ones: the landing leg in the seed; the legs handed to the check (monkeypatched,
+    because a real pad that close to line 1 moves its own grid's corner away); the orbit
+    check, at its boundary and through the planner; the cap and its note; both battery
+    refusals and the `GridDoesNotFit` class.
+  - Two `test_5` checks now measure the departure and the turn onto line 1 from the climb
+    point.
+- **The test audit (an agent)** made 44 deliberate breaks, and 34 were caught. Six real gaps
+  were closed, giving 161 tests:
+  - two new tests: the orbit check is handed `geo`'s turn, once per pass (a spy), and
+    `geo`'s other `ValueError`s stay engine errors;
+  - extensions: a given climb point skips the orbit check; the seed ignores a given climb
+    point; and the cap note starts only past 120°, tested on `_pilot_notes` directly at
+    119°, 120° and 120.5°.
+  - Note matching now uses the templates, not their wording.
+  - Four survivors remain that no plan the engine makes can tell from correct code (exact
+    float boundaries, and `fit_passes` never above 2 on any reachable plan).
+
+**WP-6, as built (2026-12-09).** `plan_mission`, and sites on the request.
+- **`MissionRequest`** takes `launch_site`, `land_site` and `centre_site` (`Site`s) in place
+  of its three waypoints, and has getters for them, plus `launch_point` and `land_point`.
+  - `grid_orientation_deg` is gone. So are `included_target_waypoints` and `target_point`,
+    which held only the old M1 waypoint and had no reader.
+  - `require_m1_overflight` stays for F-4.
+- **planner builds the waypoints.** `_site_waypoints` builds WP000 (mission altitude), WP_END
+  (`V1_DEFAULT_LAND_ALTITUDE_m`) and the centre marker WP_M1 from the sites, inside
+  `build_candidate_plan`. The plan carries them (`launch_waypoint`, `land_waypoint`,
+  `centre_waypoint`), and the outputs draw the plan's own through `outputs._site_waypoints`,
+  which raises `ValueError` for a plan without them. The KML is unchanged.
+  - Their names come from the site's name: `terrace_point` gives `Terrace-Point-Launch`.
+    An unnamed coordinate site gives `Launch` and `Land`.
+- **The vertical height splits, by elevation:**
+  - `plan.climb_height_m` = altitude − (launch elevation + transition height), which the
+    climb uses;
+  - `plan.descent_height_m` = altitude − (land elevation + transition height), which the
+    descent and its overrun use;
+  - so `TERRACE_POINT_AMSL_m` no longer floors the phases (reach-in 4 is gone).
+- **`_build_dated_objects`** takes the three sites (by default `_BUILT_IN_SITES`' Terrace
+  Point for launch and land, and M1). The sun, the weather fetch and the clear-sky stub all
+  use the launch site (reach-ins 1 and 2 are gone). `Weather` gained `latitude` and
+  `longitude` getters.
+- **`plan_mission(settings)`**:
+  - It loads the sites, resolves the launch, the land and the centre, loads the aircraft,
+    and resolves the time, collecting every refusal before raising one `PlanRefused`. A land
+    whose source is "default" (it followed the launch) is the launch's site, so a bad launch
+    gives one reason, not two.
+  - **On a re-run** (`settings.resolved` set), `_resolved_reasons` refuses a block without
+    a string `engine_version` and `profiles.aircraft.sha256` (detail `{"key": "resolved"}`).
+    It refuses a changed aircraft fingerprint (setting `aircraft`, detail `recorded_sha256`
+    and `sha256`). A different engine version adds `PILOT_NOTE_ENGINE_VERSION_CHANGED`
+    through the new `extra_notes` parameter of `build_candidate_plan`, after the Strat 1
+    note and before the hand-offs.
+  - **The resolved block's shape** comes from decision 6:
+    `{"engine_version", "given", "places", "profiles": {"aircraft": {"ref", "name", "sha256"}}}`.
+    `plan_mission` checks only `engine_version` and `profiles.aircraft.sha256`, and WP-7's
+    `outputs.resolved_settings` writes the whole block. The shape is checked even when the
+    aircraft doesn't load, so every problem is collected (fixed after the WP-6 test audit).
+  - The plan carries `settings` and `profiles` (`{"aircraft": record}`). Both are `None` on
+    `plan_default_mission`'s plans.
+- **`_BlackSwift_S3`** comes from `profiles.load_aircraft("blackswift_s3")`, with
+  `_BlackSwift_S3_record` beside it. The `_Launch_Waypoint`, `_Land_Waypoint` and
+  `_M1_Waypoint` singletons are gone.
+- **Unchanged:** the default plan's `.plan` and KML are byte-identical to WP-4's. Compared
+  with the last commit (WP-1), only WP001 differs, by about 1.5 mm: the climb-point fix.
+- **Tests:** seven new Tier 3 tests, 168 in all:
+  - default settings give the default plan;
+  - the waypoints and the outputs' markers come from the sites;
+  - a 2 m boat landing at Terrace Point climbs from 2 m and descends to 16 m;
+  - the sun and the weather come from the launch;
+  - a user's site file, with land following launch;
+  - every bad input in one refusal;
+  - the re-run checks.
+
+  The test helpers and three older tests were moved onto `Site`s. Their pads keep Terrace
+  Point's 16 m, so the plans they compare don't change.
+- **The test audit (an agent)** made 45 deliberate breaks, and 15 survived. The fixes add two
+  tests and extend four, giving 171:
+  - a centre other than M1 moves the grid and the seed;
+  - the name, the date, the time in its zone and the design wind reach the plan;
+  - the reverse trip, landing on a 2 m boat, charges an overrun on the descent's own height;
+  - the engine-version note's exact place;
+  - a given land's and a centre's refusals;
+  - a block missing the aircraft's sha256;
+  - the waypoints' altitudes.
+
+  It also found a code gap: a malformed `resolved` block went unreported when the aircraft
+  didn't load. That is fixed. `MissionRequest.land_point`, which had no reader, was dropped.
+  The survivors left are the endurance taken from the S3 singleton (it can't be told apart
+  until F-2 brings a second aircraft) and the outputs' guard, which WP-7's test covers.
+
+**WP-7, as built (2026-12-09).** The outputs: home, the settings file, one stamp.
+- **`_qgc_home(plan)`** returns the launch site's `[latitude, longitude, elevation_m]`. The
+  default plan's home is unchanged (`[36.9484, -122.06538, 16]`). A 2 m boat deck's home
+  says 2 m. Reach-in 3 is gone.
+- **One stamp per run.** `run_stamp()` gives `YYYYMMDD-HHMMSS`. `_output_path(plan_name,
+  extension, out_dir, stamp=None)` uses the given stamp or now. `write_kml`, `write_png`,
+  `write_qgc_plan` and `write_resolved_settings` all take an optional `stamp`. The entry
+  point passes one from WP-8.
+- **`resolved_settings(plan)` / `write_resolved_settings(plan, out_dir, stamp)`** write
+  `<name>_<stamp>.settings.json` (`CONST.EXTENSION_SETTINGS`), a valid mission file:
+  - every setting's value in the listing's order, then the reserved `resolved` block;
+  - the places as `"lat,lon,elevation_m"` from the sites the plan used, each number in
+    `profiles._canonical`'s form (a whole number as an `int`, else a `float`), so a re-run
+    writes the same text (`36.768,-122.02,2`, never `2.0`);
+  - **`sites` written as `[]`**, because the places no longer need any site file. A site
+    file edited or deleted later can't change or break a re-run;
+  - `resolved` holds `engine_version`, `given`, `places` (the places as named) and
+    `profiles` (`{"aircraft": {"ref", "name", "sha256"}}`), so no aircraft numbers leave
+    the machine;
+  - indented four spaces, unsorted, `allow_nan=False`, with a final newline;
+  - a plan with no settings (`plan_default_mission`'s) raises `ValueError`.
+- **On a re-run** the file makes the same `.plan`, KML, PNG and notes, even with the site
+  file deleted, and writes the same setting values again. Only the `resolved` block
+  changes: `given` lists every key, because a file gives every key (the decision under
+  WP-1's "Left for later"), and `places` holds the coordinates, not the original names.
+  `test_6`'s re-run test compares the values and leaves the `resolved` block out.
+- **Tests:** two new Tier 5 tests (the shared stamp; the settings file read back, re-run and
+  rewritten), the home test rewritten around a 2 m deck, and the outputs' guards for a plan
+  `planner` didn't build: 170 in all.
+- **The test audit (an agent)** made 34 deliberate breaks, and 13 survived. It found two
+  code defects, both now fixed, and five tests were added from its proposals:
+  - **A re-run didn't write the same `.plan`.** A site file's elevation `16` came back as
+    `16.0` from the coordinate text, so the home altitude's text changed even on the
+    default plan. Now `profiles._canonical` keeps every site number in one form (a whole
+    number as an `int`, else a `float`), whether it came from a site file or from
+    coordinates. `_place_text` writes `36.768,-122.02,2`, not `2.0`, and the default
+    `.plan` is unchanged.
+  - **A failed write left an empty file.** Both JSON writers now build their text before
+    opening the file, so a plan without settings, or a NaN, leaves nothing behind.
+  - The new tests:
+    - the home is the launch, not the land, on a 2.5 m deck;
+    - a fixed stamp is used, and with none each writer names its file by now;
+    - the settings file's exact text and its engine version;
+    - a failed write leaves no file;
+    - a re-run writes the same `.plan` byte for byte.
+  - Two survivors remain that no plan can show yet: home from the takeoff item, which is the
+    same point until F-2 moves it, and a guard checking `profiles` alone, which is always
+    set with `settings`.
+
+**WP-8, as built (2026-12-09).** The entry point, `flight_plan_maker.py`.
+- **The parser.** `_RefusingParser(argparse.ArgumentParser)` overrides `error()` to raise
+  `PlanRefused` (`invalid_input`, with `detail` `argparse` and `suggestions`), so a bad
+  flag is a refusal (exit 1), never argparse's exit 2. An unknown flag gets difflib's
+  nearest flag. It is built with `allow_abbrev=False`, so `--design-wind 4` is refused with
+  "did you mean `--design-wind-ms`?" and isn't taken as an abbreviation.
+- **Flags:** `settings.add_flags` gives one per setting. The CLI-only flags are
+  `--mission FILE`, `--json` and `--list-settings`.
+- **`main(argv=None) -> int`** parses, reads the mission file, resolves the settings, plans
+  (`planner.plan_mission`), then writes the four files under one `outputs.run_stamp()`. It
+  returns 0 written, 1 refused (`PlanRefused`, raised before anything is written), or 2 on
+  any other exception, with the traceback on stderr. The script ends `sys.exit(main())`.
+- **`--json`:** standard output is one object, indented two spaces, `allow_nan=False`.
+  - Written: `status` (`written`), `engine_version`, `settings` (each `{value, source}`),
+    `plan` (every figure the summary prints), `files` and `pilot_notes`.
+  - Refused: `reasons` (rule, setting, message and detail each), and `settings`, with what
+    resolved (a `SettingsRefused`'s partial settings, all of them when planning refused,
+    or `{}` when nothing resolved: a bad flag, or a mission file that can't be read).
+  - Error: `message` (`Type: text`).
+  - `--list-settings --json` gives `status` `settings` and the `describe()` list.
+- **The human summary** opens with "Settings (* = default):", one line per setting with its
+  JSON value. The When line names the zone: `2026-01-01 10:00 America/Los_Angeles
+  (2026-01-01 18:00 UTC)`. A `SETTINGS ->` path follows the other three paths, before the
+  RPIC notes. A refusal prints "Refused: no
+  plan was written." and each reason. `--list-settings` prints each flag, unit, default and
+  range, and its help.
+- **A run writes all four files or none.** The writers run in a loop, and if one raises
+  (an engine error, exit 2), the files already written are removed before the error goes on
+  (added after the WP-9 audit).
+- **Only an unrecognized flag gets a suggestion.** "`--name`: expected one argument" no
+  longer suggests `--name` itself. `--list-settings` writes a range with only a minimum as
+  `range 0.0 and up` (it printed `0.0 to None`). Both followed the WP-9 audit.
+- **Not JSON, by design for now:** `--help --json` prints argparse's help and exits 0, and
+  `--json=1` is refused in plain text, because `main` decides JSON mode before parsing, by
+  looking for the exact word `--json`; `--help` exits inside argparse.
+- **Retired:** `_parse_args`, `_design_wind_ms` and WP-3's defaults stopgap (`settings.py`
+  supplies the defaults). `objects.MissionRequest` gained a `valid_time` getter for the
+  summary and the JSON. A bare `python flight_plan_maker.py` is now refused: `aircraft` is
+  required.
+
+**WP-9, as built (2026-12-09).** `tests/test_7_entry_point.py`, 12 Tier 5 tests (13 after its
+audit) through
+`main(argv)`, with the weather stubbed:
+- **Config ≡ CLI.** The same settings as flags and as a `--mission` file write
+  byte-identical `.plan`, KML, PNG and settings files (each run in its own folder with the
+  same relative `out_dir`), and `--json` shows the same `{value, source}` marks.
+- **Precedence:** a flag beats the file.
+- **`--json`:** its shape, one stamp, and the figures against the written `.plan`.
+- **The human summary:** the Settings block and the When line.
+- **`--list-settings`**, both ways.
+- **The re-run:** a settings file re-makes the `.plan` byte for byte, and an edited
+  fingerprint is refused with nothing written.
+- **The refusals,** each checking exit 1 and an empty output folder, and all but the
+  human-text test the JSON reasons:
+  - `invalid_input`: a bad date, a DST gap, an unknown site, no aircraft, an aircraft path,
+    an unknown key with its suggestion, a duplicate site, `--design-wind` with its
+    suggestion, a negative design wind, and a flag missing its value;
+  - `geometry`: a pad beside line 1's corner, and a short leg, from an aircraft lent to
+    `profiles` with a 10 s lookahead;
+  - `battery`: a launch 60 km out;
+  - the human refusal text.
+- **An injected exception** exits 2 with the traceback on stderr and writes nothing.
+- **What writing these tests found, all fixed:**
+  - **The re-run `.plan` differed** (`16` against `16.0`), found here and by the WP-7
+    audit at the same time: the canonical site numbers under WP-7.
+  - **The KML from flags and from a file differed** when made in one Python process,
+    because simplekml numbers elements from a process-wide counter. `write_kml` now
+    restarts it (`Kmlable._globalid = 0`), so the KML is a function of the plan alone.
+    Separate processes were always identical, and the PNG is deterministic.
+- **The test audit (an agent)** made 41 deliberate breaks of the entry point and its
+  writers, and 15 survived. Its proposals, all applied, catch every one (42, counting one
+  re-targeted break):
+  - the `--json` figures are compared with `plan_mission` run on the same settings (margin,
+    the transit and grid split, both bearings, the inset, the climb point, every pilot
+    note);
+  - the one-stamp check gives every `run_stamp()` call a new second, so a writer not handed
+    the stamp shows;
+  - the zone checks use `Asia/Tokyo`, where the local time and UTC differ by date;
+  - a planner refusal reports the settings; a missing mission file is refused; settings
+    from another engine version plan, with the note; a refusal never makes `out_dir`;
+  - the human `--list-settings` shows each default and range, and the human engine-error
+    line is exact;
+  - a new test: an engine error while writing (the `.plan` writer meeting an unknown
+    keyword after the KML and PNG are written) exits 2 and leaves no files;
+  - `test_6`'s failed-write test now covers the `.plan` writer too.
+
+  It found two code gaps, both fixed in WP-8's code above: files left behind by an engine
+  error mid-write, and a suggestion pointing at a known flag. 189 tests.
+
+**WP-10, as built (2026-12-09).** The audit and the docs.
+- **The suite:** 189 tests, also under `-W error`; pyright 0 over `src`, `tests`,
+  `flight_plan_maker.py` and `conftest.py`. The warning gate held: the entry point (with
+  `--aircraft blackswift_s3`) exited 0 with nothing on stderr on 2026-01-01, 2026-12-11 and
+  2027-02-15, and in `--json` mode.
+- **Deliberate breaks:** every package's new test code was audited by an agent breaking the
+  code in a scratch copy: 40 breaks for WP-2, 26 for WP-3, 44 for WP-4, the gust path for
+  WP-5, 45 for WP-6, 34 for WP-7 and 41 for WP-8 and WP-9. The survivors that matter were
+  closed with new or stronger tests. The few left are listed under each package, and no
+  plan the engine makes today can tell them from correct code.
+- **The S3 baseline, checked once through the entry point.** `main` at `f2dab26` (from
+  `git archive`, run in the scratchpad) against F-1 with `--aircraft blackswift_s3`, both
+  on 2026-01-01 at 10:00 with the 9 m/s design wind and no forecast:
+  - **`.plan`:** 65 items and 34,257 bytes each, with the same header, home, geofence and
+    rally points. **One item differs:** WP001, line 1's first turn, moved **1.48 mm**, the
+    climb-point fix (the arrival is now measured from the climb point).
+  - **KML:** the same line, the one coordinate. **PNG:** byte-identical.
+  - **Summary:** the departure bearing 176.33° → 176.08°, the climb point about 3 m
+    (36.94300, −122.06495 → 36.94301, −122.06492) and the transit 45,218.87 → 45,218.88 m.
+    Everything else matches, apart from the new Settings block, the When line naming the
+    zone, and the `SETTINGS ->` path.
+  - **Main's run showed the defect WP-7 fixed:** its KML and PNG were stamped `194232` and
+    its `.plan` `194233`.
+  - No golden file is committed.
+- **Docs:** CLAUDE.md, README, the memory notes and the planning artifact, each checked by
+  an agent after its update.
 
 **Code touchpoints (checked 2026-11-06):**
-- `flight_plan_maker.py`: `_parse_args` holds five flags; `_design_wind_ms` accepts `nan`
-  and `inf`; `main` has no error handling, so a `ValueError` reaches the user as a
-  traceback.
-- `sun.resolve_mission_datetime` falls back to the defaults on bad input, silently, and
-  reads `V2_MISSION_INPUT_TIMEZONE`. `sun.create_sun_state` defaults to the launch
-  constants, though every caller passes coordinates.
-- `planner`'s module singletons `_BlackSwift_S3`, `_BlackSwift_S3_usable_endurance_m`,
-  `_Calypso_payload`, `_Launch_Waypoint`, `_Land_Waypoint` and `_M1_Waypoint` feed only
-  `plan_default_mission` and `_build_dated_objects`. `build_candidate_plan` already works
-  from its parameters, so F-1 replaces the singletons, not the function.
+- ✅ `flight_plan_maker.py`: `_parse_args` held five flags; `_design_wind_ms` accepted
+  `nan` and `inf`; `main` had no error handling, so a `ValueError` reached the user as a
+  traceback. WP-8 replaced all three.
+- ✅ `sun.resolve_mission_datetime` fell back to the defaults on bad input, silently, and
+  read `V2_MISSION_INPUT_TIMEZONE`. It is strict since WP-3. `sun.create_sun_state` still
+  defaults to the launch constants, though every caller passes coordinates.
+- ✅ `planner`'s module singletons `_BlackSwift_S3`, `_BlackSwift_S3_usable_endurance_m`,
+  `_Calypso_payload`, `_Launch_Waypoint`, `_Land_Waypoint` and `_M1_Waypoint` fed only
+  `plan_default_mission` and `_build_dated_objects`. WP-6 removed the three waypoints, and
+  `_BlackSwift_S3` now comes from `profiles`.
 - **The four Terrace Point reach-ins:**
-  1. `_build_dated_objects` builds the sun state at `CONST.V1_LAUNCH_POINT_*`.
-  2. It fetches the weather there too, and the clear-sky stub carries those coordinates.
-  3. `outputs._qgc_home` gives every home `TERRACE_POINT_AMSL_m` (16 m), even a boat deck.
-  4. `build_candidate_plan` Step 2 floors the climb and the descent at
-     `TERRACE_POINT_AMSL_m`. A boat launch that lands ashore needs both elevations.
-- **The transit seed** `2·d(launch, M1)` becomes `d(launch, centre) + d(centre, land)`. For
-  the S2, a boat launch landing at Terrace Point seeded 4.0 km where 24.4 km was right, and
-  cost a wasted pass.
-- **The two PR #3 bugs** (`claude_prompts/pull_requests.md`):
-  - `_default_climb_waypoint` always sits 600 m from the pad toward WP001, and
-    `_apply_entry_pushback` measures the arrival from the pad. A pad within 600 m of line 1
-    puts the climb point past or beside WP001, the recorded arrival is up to 180° wrong, and
-    the orbit overlaps line 1. Measured 2026-11-06: line 1's first turn is 22.3 km from
+  1. ✅ `_build_dated_objects` built the sun state at `CONST.V1_LAUNCH_POINT_*`; since
+     WP-6 it uses the launch site.
+  2. ✅ It fetched the weather there too, and the clear-sky stub carried those
+     coordinates; since WP-6 both use the launch site.
+  3. ✅ `outputs._qgc_home` gave every home `TERRACE_POINT_AMSL_m` (16 m), even a boat
+     deck; since WP-7 it is the launch site's elevation.
+  4. ✅ `build_candidate_plan` Step 2 floored the climb and the descent at
+     `TERRACE_POINT_AMSL_m`; since WP-6 each uses its own pad's elevation.
+- ✅ **The transit seed** `2·d(launch, M1)` became `d(launch, centre) + d(centre, land)` in
+  WP-4. For the S2, a boat launch landing at Terrace Point seeded 4.0 km where 24.4 km was
+  right, and cost a wasted pass.
+- ✅ **The two PR #3 bugs** (`claude_prompts/pull_requests.md`), both fixed in WP-4:
+  - `_default_climb_waypoint` always sat 600 m from the pad toward WP001, and
+    `_apply_entry_pushback` measured the arrival from the pad. A pad within 600 m of line 1
+    put the climb point past or beside WP001, the recorded arrival was up to 180° wrong, and
+    the orbit overlapped line 1. Measured 2026-11-06: line 1's first turn is 22.3 km from
     Terrace Point and 3.6–4.4 km from boats near M1, so no plan made today is that close.
-  - `_check_minimum_legs` walks `plan.waypoints`, so it checks pad→WP001, which isn't flown,
-    and never climb point→WP001, which is.
-- `aircraft_math.entry_pushback_m` raises at 180°; the 120° cap sits in front of it. A boat
-  1 km north of M1 arrives at 162.8° and is pushed back 891 m today.
-- `geo` raises "usable_distance_m must be positive" on a budget at or below zero, before
-  its "too small for a V1 grid" raise is reached.
-- `outputs._output_path` stamps each file with its own `datetime.now()`, so one run's files
-  can straddle a second.
-- `objects.MissionRequest` stores `require_m1_overflight` and `grid_orientation_deg`, and
-  nothing reads either. `Waypoint` has no elevation.
+  - `_check_minimum_legs` walked `plan.waypoints`, so it checked pad→WP001, which isn't
+    flown, and never climb point→WP001, which is.
+- ✅ `aircraft_math.entry_pushback_m` raises at 180°; the 120° cap has sat in front of it
+  since WP-4. A boat 1 km north of M1 arrived at 162.8° and was pushed back 891 m; now
+  115.9 m.
+- ✅ `geo` raises "usable_distance_m must be positive" on a budget at or below zero, before
+  its "too small" raise is reached (worded "too small for a grid of three lines at this
+  altitude and inset" since WP-4). Since WP-4 planner refuses that budget
+  first, and the "too small" raise is `GridDoesNotFit`.
+- ✅ `outputs._output_path` stamped each file with its own `datetime.now()`, so one run's
+  files could straddle a second; since WP-7 every writer takes the run's stamp.
+- `objects.MissionRequest` stores `require_m1_overflight`, which nothing reads yet (F-4).
+  `grid_orientation_deg` went in WP-6. `Waypoint` has no elevation; the sites carry it.
 - **PR #3 small items:** the stray `test` line in `constants.py`'s docstring (removed in
   WP-0); the
-  re-seed test that proves nothing since K-4 (`tests/test_4_grid_assembly.py:174`); a
-  `windGust` in an unknown unit isn't marked stale (`weather.py:268`).
+  re-seed test that proved nothing since K-4 (fixed in WP-4, which counts `fit_passes`); a
+  `windGust` in an unknown unit wasn't marked stale (fixed in WP-5).
 - `geo` keeps its signature through F-1: it already takes the centre as a parameter and
   never learns where launch is.
 
@@ -1702,6 +2169,38 @@ audited.
 **Still needed (none blocks F-1):** the real numbers for both test airframes, for the
 user's own profiles, and the COA's terms for F-6's authorization profile. A hexacopter
 can't reach M1 from Terrace Point, so its test plan needs a boat launch.
+
+#### New requirements (the user's organization, 2026-12-09) — not yet designed
+The user's organization added three requirements on 2026-12-09. The user asked for F-1 to
+be finished first, "to start handling this task". None is designed or built.
+1. **Permission-only airspace on the figures.** Every generated plan's PNG shows the areas
+   that are illegal to fly without permission, on top of everything it shows today:
+   restricted areas, NOAA NROZ areas, California State Parks areas,
+   and any other airspace that needs permission. They are shown by default, whether or not
+   the user holds the permission.
+2. **A 0.25 nmi standoff from land.** A generated plan comes no closer than 0.25 nautical
+   miles (463 m) to the shore, or to any island in its path, depending on the site.
+3. **A geofence around the survey area** of every plan.
+
+**Open questions to settle with the user before designing them:**
+- **The standoff.**
+  - Does it cover the transit and the climb orbit, or only the grid? A shore pad such as
+    Terrace Point is on land, so the takeoff and landing legs must cross the shore.
+  - When a grid can't keep it, is the plan refused (`geometry`), or is the grid moved or
+    trimmed?
+- **The data for each layer, and where it comes from.**
+  - The layers: FAA Special Use Airspace for restricted areas; the NROZ; California State
+    Parks boundaries; a shoreline with islands.
+  - "NROZ" is most likely NOAA's Regulated Overflight Zones, the four Monterey Bay zones of
+    15 CFR 922.132(a)(6) (to confirm with the user). The 2026-11-06 research found NOAA
+    publishes no zone data, so they would be built from Appendix B's text.
+  - Whether each layer ships in this public repo (licence permitting) or is fetched.
+- **The geofence.**
+  - Is it an inclusion polygon around the grid alone, or the whole route? A PX4 inclusion
+    fence around the grid alone would be breached by the takeoff and the transit.
+  - Its margin, and whether it goes in the `.plan`'s `geoFence` section, which is empty
+    today.
+- **Where it sits in the slicing:** beside F-6's legality checks, or as a step of its own.
 
 #### Research behind the decisions (2026-11-06, primary sources, nothing flown)
 **PX4** (source v1.16.2, the same logic in v1.17.0; QGC v5.1.5). Where docs.px4.io and the
@@ -1759,8 +2258,8 @@ source disagree, the source is right.
 - ✅ **Along-track overlap already exists:** J-3 pulled it forward. `Sensor` carries both
   overlaps, and `geo` takes both as parameters.
 - **The launch point is the highest-value knob.** Transit is 54% of the battery from Terrace
-  Point (47% of the S3's usable distance). For the S3, a boat 2 km north of M1 gets 11
-  lines against the shore's 9. With the S2 that boat arrived at 178.2° and spent 7,990 m on
+  Point (47% of the S3's usable distance). For the S3, a boat 2 km north of M1 gets 13
+  lines against the shore's 9 (11 before F-1's WP-4 capped Strat 1). With the S2 that boat arrived at 178.2° and spent 7,990 m on
   Strat 1's lead-in, the case the 120° cap now bounds.
 - **F-4 also undid most of the rollout fix's cost for the S2** (history: for the S3 the
   default holds 9 lines up to a 14.1 m/s design wind, so F-4's case now rests on
@@ -1803,8 +2302,9 @@ source disagree, the source is right.
     live in `geo`, with R_g passed in as a parameter.
   - **Measured 2026-10-18 for the S2, once Strat 1 was built:** the Tier 3/5 boat launch
     2 km north of M1 arrived at 178.2°, and Strat 1 pushed line 1's first waypoint back
-    **7,990 m**. With the S3 (K-4) that boat arrives at 113.9°, so today's test boat no
-    longer reaches the blow-up, but a launch point F-1 makes settable can. A
+    **7,990 m**. With the S3 at K-4 that boat flew 11 lines and arrived at 113.9°. Since
+    F-1's WP-4 its 13-line grid fits, and it arrives at 177.0°, the case the 120° cap now
+    bounds (a 115.9 m lead-in and a pilot note). A
     near-reversal fly-by is not what the formula models, and with the S2 sweep cancelled no
     simulation shows what the S3 would fly instead. F-1 makes this reachable from the CLI, so F-1.5,
     or a cap on Strat 1 the user chooses, has to land with or before F-1. **Decided
@@ -1840,20 +2340,22 @@ constant user-settable rather than hard-coded to the BlackSwift S3 (the S2 until
   Nothing is ever hand-launched.
 
 ### A. Selectable mission date/time ✅ DONE
-`flight_plan_maker` exposes `--date YYYY-MM-DD` / `--time HH:MM` (**Monterey local**, each
-optional). `sun.resolve_mission_datetime` fills missing halves from the V2 defaults
-(`V2_DEFAULT_MISSION_LOCAL_HOUR/MINUTE`, `V1_DEFAULT_MISSION_{YEAR,MONTH,DAY_OF_MONTH}`),
-attaches `V2_MISSION_INPUT_TIMEZONE` (`America/Los_Angeles`, DST-aware) and converts to a
-tz-aware UTC instant; module-level `sun.mission_datetime` is the default when no flags are
-given. `planner.plan_default_mission(name, mission_datetime=None)` → `_build_dated_objects`
-builds the sun state / mission request / weather per run, so sun azimuth (and glint)
-track the chosen time.
+`flight_plan_maker` exposes `--date YYYY-MM-DD` / `--time HH:MM`, each optional, on the
+wall clock of the `timezone` setting (default `America/Los_Angeles`, Monterey local, since
+F-1's WP-8). `settings.py` supplies the defaults (2026-01-01, 10:00), and
+`planner.plan_mission` passes the three to `sun.resolve_mission_datetime`, which converts
+them to a tz-aware UTC instant. (History: from WP-3 until WP-8, `flight_plan_maker.main`
+filled a missing half from `sun.DEFAULT_DATE_TEXT` / `DEFAULT_TIME_TEXT` and passed
+`V2_MISSION_INPUT_TIMEZONE`, a stopgap.) Module-level `sun.mission_datetime` is now only the default of
+`planner.plan_default_mission(name, mission_datetime=None)` and of `sun.create_sun_state`; a bare entry-point
+run is refused, because `aircraft` is required. `_build_dated_objects` builds the sun
+state / mission request / weather per run, so sun azimuth (and glint) track the chosen
+time.
 - The old latent bug is fixed: `create_sun_state` now stores `CurrentSunState`'s
   day/hour/minute from the passed `date`, not the constants.
-- Input handling is **lenient**: unparseable `--date`/`--time` silently falls back to the
-  defaults (the try/except catches both `ValueError` and `TypeError` — `TypeError` is what
-  `date.fromisoformat(None)` raises when a flag is omitted). Switch to hard-reject later if
-  strict validation is wanted.
+- History: input handling was **lenient** until F-1's WP-3 (2026-12-09). Unparseable
+  `--date`/`--time` silently fell back to the defaults. The resolver is strict now: see the
+  Selectable date/time bullet under Current state.
 
 ### B. Weather integration ✅ DONE
 `weather.py` is a **leaf** the hub orchestrates: `weather.get_weather(lat, lon, when)` returns
