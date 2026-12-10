@@ -234,3 +234,7 @@ __marimo__/
 # BlackSwift example plans: theirs, kept locally only (the repo is public)
 /BS_EXAMPLES/
 /BlackSwift Response Writeup.txt
+
+# Colleague's planning KMZ: third-party (MBARI points), kept locally only.
+# `Regulated zones.kmz` is NOT ignored: the user decided (2026-12-10) to commit it.
+/uavPlanning.kmz

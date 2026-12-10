@@ -43,7 +43,7 @@ WP-10 (the audit) on 2026-12-09. F-2 is next in the slicing.** See
 the [V2 roadmap](#v2-roadmap--what-comes-next). **The user's organization added three
 requirements on 2026-12-09:** permission-only airspace shown on every plan's figure, a
 0.25 nmi standoff from land, and a geofence around the survey area. The user settled their
-design the same day (Q15, Q18, Q19 and Q20 stay open), and they are not built: see
+design the same day (Q15, Q18, Q19 and Q20 answered 2026-12-09; see below), and they are not built: see
 [New requirements](#new-requirements-the-users-organization-2026-12-09--designed-2026-12-09-not-built).
 
 **Step J is COMPLETE as of 2026-09-30: J-0 through J-8 are done (94 tests green, also
@@ -1439,11 +1439,10 @@ agreed F-1's functions item by item on 2026-11-06, before any code.
   three-member council mapped what the maps need: see "New requirements" and "What the
   maps need" below.
 - **Next:**
-  - the user's answers to the open questions: Q15 (large rocks), Q18 (the mainland),
-    Q19 (footprint or volume), Q20 (the missing Elkhorn Slough zone), and the council's
-    eight decisions;
-  - then the maps step's unblocked packages (M-0, F-2a, M-1, M-3, M-2's FAA and CUSP data),
-    in an order the user directs;
+  - all design questions and the council's eight decisions are now answered (Q15, Q18,
+    Q19, Q20 on 2026-12-09; the eight decisions on 2026-12-10 — see "What the maps need"),
+    so the maps step's unblocked packages (M-0, F-2a, M-1, M-3, M-2's FAA and CUSP data)
+    can start, in an order the user directs;
   - F-2's real profiles still wait on the test airframes' numbers;
   - the user bumps `ENGINE_VERSION` with the push that ends F-1 and starts F-2
     (decision 7).
@@ -1551,7 +1550,7 @@ F-1 settled the naming rule: a key carries its unit, and its flag is `--` plus t
 | F-5 | The sun at mid-grid, and forecasts at launch and grid centre |
 | F-6 | Legality: authorization profiles and the seven checks |
 | F-7 | Audit, docs, PR log |
-| F-M | **Proposed by the council, 2026-12-09, not yet agreed:** the maps step (permission-only layers, standoff, geofence, the route drawn as flown). Its prerequisites are F-2's route-geometry slice (F-2a) and, under a mainland reading of the standoff, F-3's climb slice. See [What the maps need](#what-the-maps-need-council-consensus-2026-12-09) |
+| F-M | **Proposed by the council, 2026-12-09; agreed 2026-12-10** (all eight of its decisions answered): the maps step (permission-only layers, standoff, geofence, the route drawn as flown). Its prerequisites are F-2's route-geometry slice (F-2a) and F-3's climb slice (the mainland reading is settled). See [What the maps need](#what-the-maps-need-council-consensus-2026-12-09) |
 
 **Regression baselines move on purpose.** Acceptance radius 0, the VTOL items and the
 mid-grid sun all change the S3's `.plan` and orientation. Re-record the baselines once,
@@ -1764,6 +1763,8 @@ audited.
 F-1. `src/profiles.py` is a leaf that imports only `constants` and `objects`.
 - **Sites.** `profiles/sites.json` holds Terrace Point (36.94840, −122.06538, 16 m) and M1
   (36.750, −122.020, 0 m) as `{"sites": [{"name", "label", "lat", "lon", "elevation_m"}]}`.
+  ⚠️ M1's coordinates move to MBARI's (36.7500, −122.0000) under council decision 6
+  (2026-12-10) — not yet changed in the file; `CONST.M1_MOORING_LAT`/`_LONG` retire with it.
   `BUILT_IN_SITES_PATH` finds it beside `src/`, whatever the working directory.
   - `load_sites(paths=())` returns the built-ins, then each file's sites, in order. Every
     entry is checked: no keys beyond the five; a name with no comma; a label that is text;
@@ -2196,7 +2197,11 @@ The user's organization added three requirements on 2026-12-09:
    "Within an NROZ, MBNMS rules state that flights will not be operated within 0.25
    nautical miles of large off-shore rocks and islands that are exposed above mean high
    tide." Read literally, it applies only inside an NROZ, and only to large offshore rocks
-   and islands; the mainland shore is not named. No public source for it was found on
+   and islands; the mainland shore is not named. **Answered 2026-12-09: "large" (Q15) =
+   any rock/island that still visibly pokes out of the water at average high-tide; the
+   mainland shore inside an NROZ does get the standoff (Q18, the distance-from-wildlife
+   requirement); and "within an NROZ" (Q19) = the airspace below 1,000 ft within the
+   zone's physical bounds while under 1,000 ft AGL.** No public source for it was found on
    2026-12-09 (NOAA's pages state the zones' 1,000 ft rule only), so cite it once the user
    has the document; it may be an MBNMS permit condition.
 3. **A geofence around the survey area** of every plan.
@@ -2216,10 +2221,9 @@ consensus in [What the maps need](#what-the-maps-need-council-consensus-2026-12-
   between the pad and the start or end of the transit) are exempt, because the aircraft has
   to get out past 0.25 nmi first. ⚠️ **Decided against the first wording.** Under the exact
   rule (requirement 2) the standoff is kept inside NROZs, from large offshore rocks and
-  islands. Two consequences hang on Q18 below. If the mainland is not included, today's
-  default climb orbit, which comes within ~100 m of Terrace Point's shore, no longer
-  breaks the standoff, and the pad-leg exemption matters only for a pad on an island. If
-  the mainland is included, that orbit must move out (centre about 1 km offshore).
+  islands. Q18 is answered (2026-12-09): the mainland **is** included, so today's default
+  climb orbit, which comes within ~100 m of Terrace Point's shore, must move out (centre
+  about 1 km offshore), and the pad-leg exemption matters mainly for a pad on an island.
 - **Q3, the geofence's job.** It is written into the `.plan`'s `geoFence` section, which
   QGC uploads and PX4 enforces, and drawn on the maps. (BlackSwift's S3 doesn't fly
   `.plan` files.)
@@ -2233,7 +2237,7 @@ consensus in [What the maps need](#what-the-maps-need-council-consensus-2026-12-
 - **Q6, a standoff breach.** The engine places its own default climb orbit outside the
   standoff. A grid, a transit or a given climb point that breaks it refuses the plan,
   naming where and by how much. Reshaping (trimming the grid, routing around headlands) is
-  not wanted. (The default-orbit move only matters if Q18 includes the mainland.)
+  not wanted. (Q18 answered: the mainland is included, so the default-orbit move applies.)
 - **Q7, altitude in the KML.** Each area is a translucent 3D volume from its floor to its
   ceiling, so Google Earth shows the route passing over an NROZ at 2,000 ft and through
   Monterey's Class C shelf. The PNG is flat, with the limits in labels.
@@ -2248,8 +2252,9 @@ consensus in [What the maps need](#what-the-maps-need-council-consensus-2026-12-
   can switch the organization's rule off from the CLI. It can move into F-6's authorization
   profile if another organization's rule differs.
 - **Q11, the standoff line.** Drawn on the maps, dashed, 463 m around whatever the
-  standoff is kept from (under the exact rule, large offshore rocks and islands inside the
-  NROZs; see Q18), in its own KML folder.
+  standoff is kept from (Q15 and Q18 answered: offshore rocks and islands that still
+  visibly poke out of the water at average high-tide, and the mainland shore, inside the
+  NROZs), in its own KML folder.
 - **Q12, the refusal's rule.** `legality`, with the check named in the detail
   (`standoff`). No new rule: the four-rule contract stands.
 - **Q13, where the public layers come from.** A **bundled Monterey Bay snapshot**,
@@ -2291,35 +2296,37 @@ consensus in [What the maps need](#what-the-maps-need-council-consensus-2026-12-
       Class C shelf (1,500–4,200 ft) reaches the bay 2.98 nm (5.5 km) from M1.
     - Controlled airspace comes from the FAA snapshot (Q13).
     - Under Part 107, Class C needs ATC authorization (LAANC), not notice.
-  - **The repo is public:** committing the file (the bundled snapshot of Q13) is the user's
-    call. It was made from the public regulation, but it is a colleague's work.
+  - **The repo is public:** the user decided (2026-12-10) to commit this file — it was
+    made from the public regulation, and it is a colleague's work made with that in mind.
   - **`uavPlanning.kmz`** (also untracked) was a colleague's mistake: "CANON study regions"
     (the Dorado diamond, Canyon Head, Bloom area and Upwelling shadow polygons; the MBARI,
     C1, M1 and M2 moorings; State Beach points; Terrace Point; Davenport Landing). It is not
-    used. Its M1 (36.7500 N, 122.0000 W) is about 1.78 km from the engine's (36.750 N,
-    122.020 W), which is still council decision 6. One of its polygons credits MBARI, so
-    it stays out of the public repo if it is third-party.
+    used as NROZ data. Its M1 (36.7500 N, 122.0000 W) is about 1.78 km from the engine's
+    (36.750 N, 122.020 W); **the user decided (2026-12-10, council decision 6) that M1
+    takes MBARI's numbers — 36.7500 N, 122.0000 W — retiring `CONST.M1_MOORING_LAT`/`_LONG`**
+    so M1 has one source. One of its polygons credits MBARI, so it is git-ignored and stays
+    out of the public repo; its points may go into the user's own site files.
 - **Q16, Warning Areas.** Not shown: the maps show permission-only areas only.
 - **Q17, State Parks.** **Fetched at plan time** from California State Parks' own service,
   drawn with CSP's attribution, and never committed, because CSP's licence ("all rights
   reserved; may not be altered") leaves a committed copy in doubt. Offline, a pilot note
   says State Parks weren't drawn.
 
-**Open, waiting on the user:**
-- **Q15, rocks.** Under the exact rule only **large** offshore rocks and islands exposed
-  above mean high tide count. "Large" is undefined: NOAA's shoreline holds about 4,600
-  rocks in the bay's box, some 2–4 m across. What size counts is open; the user is asking
-  (2026-12-09).
-- **Q18, the mainland and the area outside NROZs.** The exact rule names only large
-  offshore rocks and islands, inside NROZs. Does the plan still keep 0.25 nmi from the
-  mainland shore, and does any standoff apply outside the NROZs? Until the user answers,
-  read the rule literally: inside NROZs, from large offshore rocks and islands only.
-- **Q19** (raised by the council): does "within an NROZ" mean the zone's footprint, or
-  the volume below 1,000 ft AGL? See the council's consensus below.
-- **Q20, Elkhorn Slough.** `Regulated zones.kmz` has no Zone 4 (Elkhorn Slough east of the
-  Highway 1 bridge to Elkhorn Road). Should it be added from the regulation's text (it is
-  bounded by the bridge, Elkhorn Road and the slough's shore), or left out? No plan today
-  goes near it.
+**Answered 2026-12-09:**
+- **Q15, rocks.** A large offshore rock counts as any rock/island that still visibly pokes out of the water at average high-tide. The size threshold is visibility above mean high tide, not a dimensional cutoff.
+- **Q18, the mainland.** The mainland does get the 0.25 nmi standoff because of distance from wildlife requirements. The standoff applies inside NROZs to the mainland shore as well as to large offshore rocks/islands.
+- **Q19, "within an NROZ".** Both — the standoff applies in the airspace below 1,000 feet and within the physical bounds of the NROZ (i.e., while under 1,000 ft AGL).
+- **Q20, Elkhorn Slough.** Leave it out. `Regulated zones.kmz` has no Zone 4; it will not be added from the regulation text. No plan today goes near it.
+
+**The council's eight decisions were also answered 2026-12-10** — see "Decisions the
+council raised for the user" under [What the maps need](#what-the-maps-need-council-consensus-2026-12-09):
+the fence hole is one exterior ring; the QGC fence constant's change is permitted;
+a re-run on a different snapshot edition **refuses** (the old plan may be illegal on the
+new geometry, and the refusal tells the pilot why); the Q7 refinements are confirmed;
+the test sites are Terrace Point and Sandholdt Beach, Moss Landing (ceiling 400 ft AGL
+under Part 107, floor 60 m over land and water); M1 takes MBARI's KMZ coordinates;
+`Regulated zones.kmz` is committed and `uavPlanning.kmz` git-ignored; the snapshot lives
+in a folder beside `src/` (the empty `data/` scaffold was deleted).
 
 **Facts found for the design (2026-12-09, primary sources and live queries; box
 36.4–37.1 N, 122.6–121.7 W):**
@@ -2445,18 +2452,22 @@ script-only dependency.
 |---|---|---|---|
 | M-0 | **The maps' backbone, with no new data.** The route drawn from the plan's flown path at true altitudes (`absolute`, MSL, as the `.plan`'s frame 0), with the climb orbit as a ring or helix. KML folders, each waypoint labelled with its QGC item number, a labelled description, and the pilot notes in the KML balloon and on the PNG. PNG fixes: aspect from the plan's own latitude, plain longitude ticks, a scale bar, a readable title. | — | — |
 | F-2a | Per-class flown geometry and phase items, and `plan.flown_path`, split from `waypoints`, which stays the source of the mission items. Provisional PX4 VTOL and hexacopter profiles, labelled PROVISIONAL; the orbit radius from the profile. | M-0 | Not the real numbers |
-| M-1 | **The contract.** A read-only `PermissionArea`: kind, the permission it needs, floor and ceiling each with its datum (MSL, AGL or surface), polygon, source and edition. Plan fields: `flown_path`, `geofence`, `map_layers` and the standoff result. Constants `STANDOFF_m` = 463 and `GEOFENCE_MARGIN_m` = 250, and the note templates. The `.plan`'s fence comes from the QGC constant `_QGC_GEOFENCE` (`constants.py:537-542`), so changing it is the user's call. | — | The user's permission for the QGC block |
-| M-2 | **The data and `src/layers.py`,** a leaf importing `constants`, `objects`, shapely and requests. A bundled snapshot beside `src/` with an `editions.json` (dates, sources, box, sha256): FAA Class B, C, D and E2–E4, the UAS Facility Map cells, the NROZs from `Regulated zones.kmz` (Q14), and CUSP-derived polygons. The refresh script (`scripts/`, never imported) queries, clips, simplifies and stamps editions, commits only small precomputed results (not CUSP's 10.9 MB), and refreshes only on a content change. Staleness is judged against the flight date, not the run date. The outside-the-box note. State Parks fetched live with a `None` fallback, like `weather.py`. | M-1 | Q15 for the rock filter; Q20 for Zone 4 |
+| M-1 | **The contract.** A read-only `PermissionArea`: kind, the permission it needs, floor and ceiling each with its datum (MSL, AGL or surface), polygon, source and edition. Plan fields: `flown_path`, `geofence`, `map_layers` and the standoff result. Constants `STANDOFF_m` = 463 and `GEOFENCE_MARGIN_m` = 250, and the note templates. The `.plan`'s fence comes from the QGC constant `_QGC_GEOFENCE` (`constants.py:537-542`); the user granted permission to change it and to add QGC's polygon version 1, 2026-12-10). | — | — |
+| M-2 | **The data and `src/layers.py`,** a leaf importing `constants`, `objects`, shapely and requests. A bundled snapshot beside `src/` with an `editions.json` (dates, sources, box, sha256): FAA Class B, C, D and E2–E4, the UAS Facility Map cells, the NROZs from `Regulated zones.kmz` (Q14), and CUSP-derived polygons. The refresh script (`scripts/`, never imported) queries, clips, simplifies and stamps editions, commits only small precomputed results (not CUSP's 10.9 MB), and refreshes only on a content change. Staleness is judged against the flight date, not the run date. The outside-the-box note. State Parks fetched live with a `None` fallback, like `weather.py`. | M-1 | — (Q15, Q18, Q20 answered) |
 | M-3 | **Geometry and the validator.** Metric helpers in `geo` (a local azimuthal-equidistant projection; buffers and distances in metres, never degrees). The fence builder: the union of the pads, orbit, transit corridors and grid buffered by 250 m, simplified outward only, written as one exterior ring of at most 63 vertices counting the breach-return point, then re-checked for home and every item. `validator.py`'s first code: `standoff_breaches(flown_parts, scope, targets, distance_m)`, with the scope (NROZs or the whole box) and the targets (large rocks and islands, with or without the mainland) as data, so Q18 never changes its code; and the area-crossing report against each area's floor, ceiling and datum. The validator re-derives its answers; it never reads back what planner stored. | M-1 | — |
-| M-4 | **planner's wiring.** The standoff check (refusing at once, rule `legality`), the fence, the crossing, coverage and staleness notes in `_pilot_notes`'s fixed order, and the layer editions in the `resolved` block. Under a mainland reading, also the standoff-aware default orbit, placed inside the fit loop (it moves the transit, the departure bearing and Strat 1's arrival), together with F-3's climb point and orbit radius. | M-2, M-3, F-2a | Q18 |
+| M-4 | **planner's wiring.** The standoff check (refusing at once, rule `legality`), the fence, the crossing, coverage and staleness notes in `_pilot_notes`'s fixed order, and the layer editions in the `resolved` block. Under a mainland reading, also the standoff-aware default orbit, placed inside the fit loop (it moves the transit, the departure bearing and Strat 1's arrival), together with F-3's climb point and orbit radius. | M-2, M-3, F-2a | — (Q18 answered) |
 | M-5 | **The writers.** KML: one folder per layer (an empty layer is still a folder, e.g. "Restricted Areas: none in the snapshot box"), with edition dates in the folder names and "EXPIRED" when stale. Volumes by datum: NROZ to 1,000 ft AGL as `relativeToGround`; Class C, D and E pieces as MSL `absolute`, using `extrude` for surface floors and explicit walls for shelves. The standoff line dashed, and the fence as a translucent wall with no ceiling (PX4 enforces none from the `.plan`). A legend with CSP's attribution, "not for legal boundary determination", and a "NOT SHOWN: TFRs, NOTAMs, Warning Areas, National Parks, refuges — check before flight" line. PNG: coastline, filled areas, standoff line, fence and limit labels. The `.plan`'s `geoFence` from `plan.geofence`, as `[lat, lon]` (shapely is x=lon). | M-4 | — |
-| M-6 | **Tests and acceptance.** Synthetic land and NROZ scopes, so Q15, Q18 and Q20 don't move the tests. Fence properties over a sweep (default, boats 2 km and 1 km north of M1, a launch at M1, winds 0–15 m/s): one polygon, valid on the written ring, at most 63 vertices, home and every item inside by the margin. The literal 64 from PX4's source, never a constant. Tier 5 against a QGC-written fence (a new reference file and `.gitignore` exception, per the J-7 rule). State Parks stubbed, never a fixture copied from CSP. CLI ≡ config kept, and a test that the staleness note fires. QGC round trip with the fence, PX4 SITL upload and arm, and the S3 baseline re-recorded once. | M-5 | Q15, Q18 and M1 settled |
+| M-6 | **Tests and acceptance.** Synthetic land and NROZ scopes, so Q15, Q18 and Q20 don't move the tests. Fence properties over a sweep (default, boats 2 km and 1 km north of M1, a launch at M1, winds 0–15 m/s): one polygon, valid on the written ring, at most 63 vertices, home and every item inside by the margin. The literal 64 from PX4's source, never a constant. Tier 5 against a QGC-written fence (a new reference file and `.gitignore` exception, per the J-7 rule). State Parks stubbed, never a fixture copied from CSP. CLI ≡ config kept, and a test that the staleness note fires. QGC round trip with the fence, PX4 SITL upload and arm, and the S3 baseline re-recorded once. | M-5 | — (Q15, Q18 settled; M1 = KMZ coordinates, decision 6) |
 
-- **Can start now, in parallel:** M-0, F-2a, M-1 (all but the QGC constant), M-3, and
-  M-2's FAA, CUSP and NROZ parts.
+- **Can start now, in parallel:** M-0, F-2a, M-1 (QGC-constant permission granted
+  2026-12-10), M-3, and M-2's FAA, CUSP and NROZ parts.
 - **After F-M:** the rest of F-2 (real profiles), the rest of F-3, then F-4, F-5, F-6
   (consuming M-1 and M-3) and F-7.
 - **Ordering by test site (the operator):**
+  - The two requested map test sites (the user, 2026-12-10): Terrace Point (already in
+    `sites.json`) and Sandholdt Beach, Moss Landing (36.79968 N, 121.78981 W). Ceiling is
+    Part 107 — 400 ft AGL from the takeoff location; floor is 60 m everywhere, over land
+    and water. Sandholdt Beach sits inside the Zone 3 (Moss Landing) arc.
   - A hexacopter from a boat near M1 needs the route, the fence, the Class C folder and
     Zone 3 shown clear. M1, its grid and the boat are outside all four NROZs.
   - A VTOL from Terrace Point needs Zone 1 (it climbs below 1,000 ft there), the shoreline,
@@ -2497,36 +2508,47 @@ script-only dependency.
 - **Naming hazard:** "land" already means landing (`land_site`, `land_wp`, the `land`
   setting). Never call shoreline geometry bare `land`.
 
-**Decisions the council raised for the user:**
-1. **The fence's hole:** write one exterior ring, filling the area between the outbound
-   and inbound transits (the risk member's recommendation), or another shape.
-2. **The QGC fence constant** `_QGC_GEOFENCE` is in the user's QGC block: permission to
-   change it, and to add QGC's polygon version (1).
-3. **A re-run with a different snapshot edition:** add a pilot note, as a different engine
-   version does, or refuse, as a changed aircraft profile does. The default orbit's place
-   can depend on the snapshot, so the `.plan` can change.
-4. **Refinements to Q7:** draw State Parks flat, not as volumes (47k vertices; the
-   licence); defer surface-E volumes; build the 446 UAS Facility Map cells late (none near
-   any route).
-5. **Where each test launches, and at what altitude** (Part 107 at or below 400 ft, or the
-   COA's 2,000 ft): it orders the data work.
-6. **M1's coordinates** (below), and retiring `CONST.M1_MOORING_LAT`/`_LONG`
-   (`constants.py:26-27`; read by `outputs.py:427` and Tier 3 tests) so M1 has one source.
-7. **The two KMZs and the public repo:** whether to commit `Regulated zones.kmz` (the NROZ
-   source, a colleague's work from the public regulation), and git-ignore `uavPlanning.kmz`
-   if it is third-party (its points can go into one of the user's own site files, outside
-   the repo).
-8. **Where the snapshot lives:** an empty, untracked `data/` scaffold already exists
-   (`cache/{faa,solar,weather}`, `static/{coastlines,launch_sites,moorings,noaa_restrictions}`).
-   If it is the user's, the snapshot can live there; the council proposed a folder beside
-   `src/`.
+**Decisions the council raised for the user — all answered (2026-12-10):**
+1. **The fence's hole: yes, the council's recommendation.** One exterior ring, filling the
+   area between the outbound and inbound transits.
+2. **The QGC fence constant: permission granted (2026-12-10).** The user allows changing
+   `_QGC_GEOFENCE` in their QGC block, and adding QGC's polygon version (1).
+3. **A re-run with a different snapshot edition: refuse.** The old plan may be illegal on
+   the new geometry, so the re-run refuses and tells the pilot why like any other refusal
+   (the user, 2026-12-10; option 2, the aircraft-profile behaviour, not the engine-version
+   note). The default orbit's place can depend on the snapshot, so the `.plan` can change.
+4. **Refinements to Q7: confirmed.** State Parks draw flat, not as volumes (47k vertices;
+   the licence); surface-E volumes are deferred; the 446 UAS Facility Map cells are built
+   late (none near any route).
+5. **Test sites and altitude (2026-12-10):** two requested sites for the maps — Terrace
+   Point (already in `sites.json`) and Moss Landing, CA (Sandholdt Beach), 36.79968 N,
+   121.78981 W. The ceiling is Part 107: 400 ft AGL from the takeoff location. The floor
+   is 60 m everywhere, over land and water.
+6. **M1's coordinates: MBARI's numbers from the KMZ (36.7500 N, 122.0000 W,**
+   **`uavPlanning.kmz`**); the user trusts them over their own. Retire
+   `CONST.M1_MOORING_LAT`/`_LONG` (`constants.py:26-27`; read by `outputs.py:427` and Tier 3
+   tests) so M1 has one source.
+7. **The two KMZs and the public repo: yes on both.** Commit `Regulated zones.kmz` (the NROZ
+   source, a colleague's work from the public regulation); git-ignore `uavPlanning.kmz`
+   (third-party). Its points can go into one of the user's own site files, outside the repo.
+8. **Where the snapshot lives: the council's choice** — a folder beside `src/`. The empty,
+   untracked `data/` scaffold had no purpose and no code references; deleted 2026-12-10.
 
-**Open questions added by the council:**
-- **Q19, "within an NROZ": a footprint or a volume?** The NROZ rule regulates flight below
-  1,000 ft above ground. If "within" means that volume, a 2,000 ft cruise is never inside
-  an NROZ, and the standoff constrains only the climb orbit and the approach's descent.
-  The check then needs each part's height, which comes from F-2a.
-- **The Q18 readings, side by side** (the architecture member):
+**Open questions added by the council — answered:**
+- **Q19, "within an NROZ": both** (the user, 2026-12-09): the standoff applies in the
+  airspace below 1,000 ft and within the physical bounds of the NROZ while under 1,000 ft
+  AGL. The check therefore needs each part's height, which comes from F-2a.
+- **Q18: reading C, mainland included inside NROZs** (the user, 2026-12-09): the mainland
+  does get the standoff because of the distance-from-wildlife requirement. With the volume
+  reading, the council's column-C consequences stand: Terrace Point's default orbit moves
+  (~1 km out; Zone 1 covers that shore), F-2a is needed for the standoff, and F-3's climb
+  slice is pulled forward. The CUSP mainland lines stay in the data work for the PNG's
+  coastline and for the standoff. (History: before Q14 was settled, the council advised
+  shipping the check with Zones 3 and 4 only and not drawing an approximate Zone 1 or 2,
+  because it would read as authoritative. The user then chose `Regulated zones.kmz`, which
+  is approximate and labelled so, and the maps carry that label.)
+
+  The readings, side by side, for the record (the architecture member):
 
   | | A. Literal: inside NROZs, large rocks and islands | B. First wording: mainland and islands, everywhere | C. Inside NROZs, mainland included |
   |---|---|---|---|
@@ -2550,8 +2572,9 @@ script-only dependency.
 - **The test-flight map** additionally needs all of F-2 (real airframe numbers and PX4
   parameters), and F-3's altitude and reserve.
 - **Start now:** M-0, F-2a, M-1, M-3 and M-2's unblocked data.
-- **Q15, Q18, Q19 and Q20** hold back only data, the standoff's real answers and the
-  baselines, not the code. (Q14 was settled after the council: `Regulated zones.kmz`.)
+- **Q15, Q18, Q19 and Q20 are answered** (2026-12-09/10), so the standoff's real answers
+  and the baselines are no longer held back. (Q14 was settled after the council:
+  `Regulated zones.kmz`.)
 
 #### Research behind the decisions (2026-11-06, primary sources, nothing flown)
 **PX4** (source v1.16.2, the same logic in v1.17.0; QGC v5.1.5). Where docs.px4.io and the

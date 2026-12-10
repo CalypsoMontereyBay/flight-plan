@@ -36,13 +36,14 @@ _Avoid_: Shore crossing, exempt leg
 ### Keeping clear
 
 **Offshore rock or island**:
-A large rock or island off the coast that stays exposed above mean high tide.
+A rock or island off the coast that still visibly pokes out of the water at average
+high tide. Any such rock or island counts, whatever its size.
 _Avoid_: Land (for these alone), islet
 
 **Standoff**:
-The least horizontal distance, inside an NROZ, that the grid, the transit, the climb orbit
-and the approach keep from every offshore rock or island: 0.25 nautical miles (463 m). Pad
-legs are exempt.
+The least horizontal distance, inside an NROZ and in the airspace below 1,000 ft AGL,
+that the grid, the transit, the climb orbit and the approach keep from every offshore rock
+or island and from the mainland shore: 0.25 nautical miles (463 m). Pad legs are exempt.
 _Avoid_: Buffer, setback, shore standoff
 
 **Geofence**:
@@ -74,7 +75,8 @@ Class B, C and D airspace and surface Class E, where flight needs ATC authorizat
 
 - A plan's route runs: **Pad leg** out, **Climb orbit**, **Transit**, **Grid**, **Approach**,
   **Pad leg** in
-- Inside an **NROZ**, every part of the route except the two **Pad legs** keeps the
-  **Standoff** from every **Offshore rock or island**
+- Inside an **NROZ**, in the airspace below 1,000 ft AGL, every part of the route except
+  the two **Pad legs** keeps the **Standoff** from every **Offshore rock or island** and
+  from the mainland shore
 - **Restricted Areas**, **NROZs**, **Controlled airspace** and California State Parks are
   kinds of **Permission-only area**
